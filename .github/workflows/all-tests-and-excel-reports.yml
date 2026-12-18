@@ -271,7 +271,7 @@ jobs:
         run: |
           pip install -r backend/requirements.txt
           (cd frontend && npm ci)
-          (cd appium-tests && npm ci && rm -rf ./.appium && npx appium --appium-home ./.appium driver install chromium)
+          (cd appium-tests && npm ci && rm -rf ./.appium && APPIUM_HOME="$PWD/.appium" npx appium driver install chromium)
           if [ -n "${CHROMEWEBDRIVER:-}" ]; then
             echo "$CHROMEWEBDRIVER" >> "$GITHUB_PATH"
           fi
@@ -279,7 +279,6 @@ jobs:
       - name: Configure Linux platformName capability for Appium CI runner
         run: |
           sed -i "s/platformName: 'windows'/platformName: 'linux'/" appium-tests/tests/app-e2e-tests.js
-          sed -i "s/'--log-level', 'error'/'--log-level', 'error', '--allow-insecure', 'chromium:chromedriver_autodownload'/" appium-tests/tests/app-e2e-tests.js
 
       - name: Start Backend (FastAPI + Neo4j) and Frontend (Vite SPA) servers
         env:
