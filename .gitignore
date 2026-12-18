@@ -1,0 +1,44 @@
+# Dependencies
+node_modules/
+frontend/node_modules/
+frontend/dist/
+dist/
+build/
+
+# Python virtual environment & cache
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*.pyc
+*$py.class
+.pytest_cache/
+
+# Environment variables & secrets
+.env
+.env.*
+!.env.example
+.env.local
+backend/.env
+frontend/.env
+
+# Local databases
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite*
+
+# Appium downloads
+appium-tests/.appium/
+
+# Security test outputs
+security-automation/out/
+
+# Logs & temporary files
+*.log
+
+# IDE and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

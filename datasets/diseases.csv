@@ -1,0 +1,5 @@
+disease_id,disease_name,description,ontology_id,source,data_origin
+EFO_0001071,Lung carcinoma,Malignant neoplasm arising from lung epithelial tissue.,EFO:0001071,Sample Dataset (curated from EFO/Open Targets),sample_csv
+EFO_0000305,Breast carcinoma,Malignant neoplasm originating in breast tissue.,EFO:0000305,Sample Dataset (curated from EFO/Open Targets),sample_csv
+EFO_0000756,Melanoma,Malignant neoplasm of melanocytes commonly arising in the skin.,EFO:0000756,Sample Dataset (curated from EFO/Open Targets),sample_csv
+EFO_0001360,Type 2 diabetes mellitus,Metabolic disorder characterized by insulin resistance and hyperglycemia.,EFO:0001360,Sample Dataset (curated from EFO/Open Targets),sample_csv

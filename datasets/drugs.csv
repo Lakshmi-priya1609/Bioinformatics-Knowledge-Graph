@@ -1,0 +1,5 @@
+drug_id,drug_name,mechanism,source,data_origin
+CHEMBL939,Gefitinib,Selective reversible inhibitor of EGFR tyrosine kinase activity,Sample Dataset (curated from ChEMBL),sample_csv
+CHEMBL521686,Olaparib,Inhibitor of poly(ADP-ribose) polymerase (PARP1/PARP2),Sample Dataset (curated from ChEMBL),sample_csv
+CHEMBL1229517,Vemurafenib,Selective inhibitor of BRAF V600E mutant kinase,Sample Dataset (curated from ChEMBL),sample_csv
+CHEMBL1431,Metformin,AMPK-activating biguanide antihyperglycemic agent reducing hepatic gluconeogenesis,Sample Dataset (curated from ChEMBL),sample_csv

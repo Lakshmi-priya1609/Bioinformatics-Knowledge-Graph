@@ -1,0 +1,6 @@
+gene_id,symbol,name,organism,description,source,data_origin
+ENSG00000146648,EGFR,Epidermal growth factor receptor,Homo sapiens,Receptor tyrosine kinase involved in cell proliferation and survival signaling.,Sample Dataset (curated from HGNC/Open Targets),sample_csv
+ENSG00000012048,BRCA1,BRCA1 DNA repair associated,Homo sapiens,Tumor suppressor protein involved in homologous recombination DNA repair.,Sample Dataset (curated from HGNC/Open Targets),sample_csv
+ENSG00000141510,TP53,Tumor protein p53,Homo sapiens,Transcription factor regulating cell cycle arrest apoptosis and genomic stability.,Sample Dataset (curated from HGNC/Open Targets),sample_csv
+ENSG00000157764,BRAF,B-Raf proto-oncogene serine/threonine kinase,Homo sapiens,Serine/threonine protein kinase regulating the MAPK/ERK signaling pathway.,Sample Dataset (curated from HGNC/Open Targets),sample_csv
+ENSG00000171105,INSR,Insulin receptor,Homo sapiens,Transmembrane receptor tyrosine kinase activated by insulin to regulate glucose uptake.,Sample Dataset (curated from HGNC/Open Targets),sample_csv

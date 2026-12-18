@@ -1,0 +1,13 @@
+source_type,source_id,relationship_type,target_type,target_id,evidence_source,evidence_type,confidence_score,publication_ref,last_updated,data_origin
+Gene,ENSG00000146648,ASSOCIATED_WITH,Disease,EFO_0001071,Sample Dataset (Open Targets curated),genetic_and_somatic_mutation,0.89,PMID:15118073,2026-12-10,sample_csv
+Gene,ENSG00000012048,ASSOCIATED_WITH,Disease,EFO_0000305,Sample Dataset (Open Targets curated),genetic_association,0.95,PMID:7545954,2026-12-10,sample_csv
+Gene,ENSG00000141510,ASSOCIATED_WITH,Disease,EFO_0000305,Sample Dataset (Open Targets curated),somatic_mutation,0.86,PMID:22561518,2026-12-10,sample_csv
+Gene,ENSG00000141510,ASSOCIATED_WITH,Disease,EFO_0001071,Sample Dataset (Open Targets curated),somatic_mutation,0.84,PMID:22980975,2026-12-10,sample_csv
+Gene,ENSG00000157764,ASSOCIATED_WITH,Disease,EFO_0000756,Sample Dataset (Open Targets curated),somatic_mutation,0.93,PMID:12068308,2026-12-10,sample_csv
+Gene,ENSG00000171105,ASSOCIATED_WITH,Disease,EFO_0001360,Sample Dataset (Open Targets curated),pathway_and_genetic,0.78,PMID:29892013,2026-12-10,sample_csv
+Drug,CHEMBL939,TARGETS,Gene,ENSG00000146648,Sample Dataset (ChEMBL curated),drug_target_binding,0.98,PMID:12142006,2026-12-10,sample_csv
+Drug,CHEMBL1229517,TARGETS,Gene,ENSG00000157764,Sample Dataset (ChEMBL curated),drug_target_binding,0.97,PMID:20818844,2026-12-10,sample_csv
+Drug,CHEMBL939,INDICATED_FOR,Disease,EFO_0001071,Sample Dataset (ChEMBL curated),clinical_indication,0.95,PMID:15118073,2026-12-10,sample_csv
+Drug,CHEMBL521686,INDICATED_FOR,Disease,EFO_0000305,Sample Dataset (ChEMBL curated),clinical_indication,0.94,PMID:28578601,2026-12-10,sample_csv
+Drug,CHEMBL1229517,INDICATED_FOR,Disease,EFO_0000756,Sample Dataset (ChEMBL curated),clinical_indication,0.96,PMID:21639808,2026-12-10,sample_csv
+Drug,CHEMBL1431,INDICATED_FOR,Disease,EFO_0001360,Sample Dataset (ChEMBL curated),clinical_indication,0.98,PMID:9742977,2026-12-10,sample_csv
