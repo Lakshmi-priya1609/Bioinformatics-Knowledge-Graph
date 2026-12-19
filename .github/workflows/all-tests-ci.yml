@@ -66,6 +66,7 @@ jobs:
           SELENIUM_BROWSER: "chrome"
         run: |
           cd selenium-tests
+          rm -f selenium-e2e-test-report.xlsx
           node tests/login-tests.js
 
       - name: Upload Test 1 Selenium Excel Report Artifact
@@ -121,7 +122,7 @@ jobs:
           cd appium-tests
           if [ -f package-lock.json ]; then npm ci; else npm install; fi
           mkdir -p "$PWD/.appium"
-          APPIUM_HOME="$PWD/.appium" npx appium driver install chromium
+          APPIUM_HOME="$PWD/.appium" ./node_modules/.bin/appium driver install chromium@1.5.1
 
       - name: Start Backend, Neo4j Seed & Frontend SPA
         uses: ./.github/actions/start-test-stack
@@ -142,6 +143,7 @@ jobs:
             fi
           fi
           cd appium-tests
+          rm -f appium-e2e-test-report.xlsx
           node appium-e2e-tests.js
 
       - name: Upload Test 2 Appium Excel Report Artifact
@@ -281,6 +283,7 @@ jobs:
       - name: Run 100-VU 60-Second Baseline / Load Test
         shell: bash
         run: |
+          rm -f load-tests/baseline-load-test-report.xlsx load-tests/baseline-load-report.md load-tests/load-results.json
           python load-tests/baseline_load_test.py \
             --backend-url http://127.0.0.1:8000 \
             --frontend-url http://127.0.0.1:5173 \
