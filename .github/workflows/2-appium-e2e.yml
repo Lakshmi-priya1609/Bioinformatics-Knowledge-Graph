@@ -1,0 +1,91 @@
+name: "Test 2: Appium Desktop + Mobile E2E Suite (374 Cases)"
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  appium-e2e:
+    name: "Run 374 Appium Desktop + Mobile E2E Tests & Generate Excel Report"
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      neo4j:
+        image: neo4j:5.26-community
+        env:
+          NEO4J_AUTH: neo4j/BioGraphCI!2026
+        ports:
+          - 7687:7687
+          - 7474:7474
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: |
+            frontend/package-lock.json
+            appium-tests/package-lock.json
+
+      - name: Install Python Backend, Appium 2 & Chromium Driver
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+          cd appium-tests
+          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+          mkdir -p "$PWD/.appium"
+          APPIUM_HOME="$PWD/.appium" ./node_modules/.bin/appium driver install chromium@1.5.1
+
+      - name: Start Backend, Neo4j Seed & Frontend SPA
+        uses: ./.github/actions/start-test-stack
+
+      - name: Run Appium Desktop & Mobile E2E Suite (374 Tests)
+        shell: bash
+        env:
+          BASE_URL: "http://127.0.0.1:5173"
+          API_BASE_URL: "http://127.0.0.1:8000/api"
+          HEADLESS: "true"
+        run: |
+          CHROME_MAJOR=$(google-chrome --version | sed -n 's/.* \([0-9][0-9]*\)\..*/\1/p')
+          if [ -n "${CHROMEWEBDRIVER:-}" ] && [ -x "${CHROMEWEBDRIVER}/chromedriver" ]; then
+            CD_MAJOR=$("${CHROMEWEBDRIVER}/chromedriver" --version | sed -n 's/.* \([0-9][0-9]*\)\..*/\1/p')
+            if [ -n "$CHROME_MAJOR" ] && [ "$CHROME_MAJOR" = "$CD_MAJOR" ]; then
+              export CHROMEDRIVER_PATH="${CHROMEWEBDRIVER}/chromedriver"
+              echo "Using matched ChromeDriver v${CD_MAJOR} at ${CHROMEDRIVER_PATH}"
+            fi
+          fi
+          cd appium-tests
+          rm -f appium-e2e-test-report.xlsx
+          node appium-e2e-tests.js
+          {
+            echo "## Test 2: Appium Desktop & Mobile E2E Suite"
+            echo "- Excel Report: \`appium-tests/appium-e2e-test-report.xlsx\`"
+            echo "- Artifact: \`2-appium-e2e-excel-report\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Appium Excel Report Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: 2-appium-e2e-excel-report
+          path: appium-tests/appium-e2e-test-report.xlsx
+          retention-days: 30
+          if-no-files-found: warn

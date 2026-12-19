@@ -1,4 +1,4 @@
-name: Automated Backend Security Review (SAST, SCA & DAST)
+name: "Test 3: Backend Security Assessment (SAST, SCA & DAST)"
 
 on:
   push:
@@ -19,8 +19,9 @@ permissions:
 
 jobs:
   security-assessment:
-    name: Discover Stack, Run SAST / SCA / DAST & Publish Security Reports
+    name: "Run SAST, SCA, Live DAST & Pytest Security Suite"
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
@@ -28,10 +29,12 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Set up Python & Node runtimes
+      - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: backend/requirements.txt
 
       - name: Dependency Review (Pull Requests)
         if: github.event_name == 'pull_request'
@@ -45,8 +48,7 @@ jobs:
         shell: bash
         run: |
           python - <<'EOF'
-          import os
-          import sys
+          import os, sys
           sys.path.insert(0, "security-automation")
           from framework_detector import discover_backend
           p = discover_backend(".")
@@ -55,7 +57,7 @@ jobs:
               fh.write(f"language={p.language}\nframework={p.framework}\nbackend_dir={p.backend_dir}\n")
           EOF
 
-      - name: Install Python SAST & Audit Tools (when Python detected)
+      - name: Install Python Backend & Security Tools
         if: contains(steps.detect.outputs.language, 'Python')
         shell: bash
         run: |
@@ -70,6 +72,7 @@ jobs:
         continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "false"
 
       - name: Run Trivy Filesystem Vulnerability Scan
         uses: aquasecurity/trivy-action@master
@@ -81,27 +84,27 @@ jobs:
           format: sarif
           output: trivy-results.sarif
 
-      - name: Verify Security Toolkit Unit Tests
+      - name: Run Security Toolkit Unit Tests (Pytest)
         shell: bash
         run: |
           python -m pytest security-automation/tests/test_security_suite.py -v
 
-      - name: Execute Unified SAST, SCA & Non-Destructive DAST Assessment
+      - name: Execute SAST, SCA & Live Non-Destructive DAST Assessment
         id: assess
         shell: bash
         run: |
+          rm -f "Vulnerability Test Results/findings.xlsx" "Vulnerability Test Results/endpoint-inventory.xlsx"
           EXTRA_DAST=""
           TARGET_URL="${{ inputs.target_api_url || env.TARGET_API_URL }}"
-
-          # If FastAPI Python backend exists and no external API URL was supplied, launch local ephemeral test API for non-destructive DAST
           API_PID=""
+
           if [ -z "$TARGET_URL" ] && [ -f "backend/app/main.py" ]; then
             export DATABASE_URL="sqlite:////tmp/biograph_sec_review.db"
             export ENVIRONMENT=ci-dast
             export JWT_SECRET_KEY="${{ secrets.JWT_SECRET_KEY || 'ci-ephemeral-dast-key-minimum-32-bytes' }}"
             (cd backend && nohup python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/dast_api.log 2>&1) &
             API_PID=$!
-            for i in $(seq 1 25); do
+            for i in $(seq 1 30); do
               if curl -fsS http://127.0.0.1:8000/api/health >/dev/null 2>&1; then
                 TARGET_URL="http://127.0.0.1:8000"
                 break
@@ -119,7 +122,8 @@ jobs:
             --out "Vulnerability Test Results" \
             $EXTRA_DAST \
             --github-summary "$GITHUB_STEP_SUMMARY" \
-            --json-out security-summary.json || true
+            --json-out security-summary.json \
+            --fail-on-critical
 
           if [ -n "$API_PID" ]; then
             kill "$API_PID" || true
@@ -128,24 +132,20 @@ jobs:
           CRITICAL=$(python -c "import json; print(json.load(open('security-summary.json'))['counts']['Critical'])")
           echo "critical_count=$CRITICAL" >> "$GITHUB_OUTPUT"
 
-      - name: Upload Security Reports & Excel Workbooks as Artifacts
+      - name: Upload Security Excel Report Artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: security-review-reports
-          path: |
-            Vulnerability Test Results/security-review.md
-            Vulnerability Test Results/executive-summary.md
-            Vulnerability Test Results/dependency-report.md
-            Vulnerability Test Results/endpoint-inventory.xlsx
-            Vulnerability Test Results/findings.xlsx
-          if-no-files-found: error
+          name: 3-security-assessment-excel-report
+          path: Vulnerability Test Results/findings.xlsx
+          retention-days: 30
+          if-no-files-found: warn
 
       - name: Enforce Critical-Only Security Gate
         shell: bash
         run: |
           if [ "${{ steps.assess.outputs.critical_count }}" -gt 0 ]; then
-            echo "::error::Security gate failed: ${{ steps.assess.outputs.critical_count }} Critical vulnerability(ies) detected. High/Medium/Low findings are non-blocking."
+            echo "::error::Security gate failed: ${{ steps.assess.outputs.critical_count }} Critical vulnerability(ies) detected."
             exit 1
           fi
           echo "Security gate passed: 0 Critical vulnerabilities detected."
