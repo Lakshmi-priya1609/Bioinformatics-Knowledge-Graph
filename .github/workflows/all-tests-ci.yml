@@ -73,7 +73,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: test-1-selenium-e2e-excel
+          name: 1-selenium-e2e-excel-report
           path: selenium-tests/selenium-e2e-test-report.xlsx
           retention-days: 30
           if-no-files-found: warn
@@ -150,7 +150,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: test-2-appium-e2e-excel
+          name: 2-appium-e2e-excel-report
           path: appium-tests/appium-e2e-test-report.xlsx
           retention-days: 30
           if-no-files-found: warn
@@ -208,6 +208,7 @@ jobs:
             sleep 1
           done
 
+          rm -f "Vulnerability Test Results/findings.xlsx" "Vulnerability Test Results/endpoint-inventory.xlsx"
           python security-automation/run_security_assessment.py \
             --target . \
             --out "Vulnerability Test Results" \
@@ -218,17 +219,12 @@ jobs:
 
           kill "$API_PID" || true
 
-      - name: Upload Test 3 Security Excel & Markdown Reports Artifact
+      - name: Upload Test 3 Security Excel Report Artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: test-3-security-excel-reports
-          path: |
-            Vulnerability Test Results/findings.xlsx
-            Vulnerability Test Results/endpoint-inventory.xlsx
-            Vulnerability Test Results/security-review.md
-            Vulnerability Test Results/executive-summary.md
-            Vulnerability Test Results/dependency-report.md
+          name: 3-security-assessment-excel-report
+          path: Vulnerability Test Results/findings.xlsx
           retention-days: 30
           if-no-files-found: warn
 
@@ -298,20 +294,18 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: test-4-baseline-load-excel
-          path: |
-            load-tests/baseline-load-test-report.xlsx
-            load-tests/baseline-load-report.md
+          name: 4-baseline-load-excel-report
+          path: load-tests/baseline-load-test-report.xlsx
           retention-days: 30
           if-no-files-found: warn
 
   # ==========================================================================
-  # BUNDLE ARTIFACT: One-Click Combined Download of ALL Test Excel Reports
+  # SUMMARY & GATE: Show All 4 Suites & 4 Separate Excel Artifact Downloads
   # ==========================================================================
-  bundle-all-excel-reports:
-    name: "Bundle All 4 Test Excel Reports for Download"
+  summary-all-4-tests:
+    name: "Summary: All 4 Suites & 4 Separate Excel Reports"
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     needs:
       - test-1-selenium-e2e
       - test-2-appium-e2e
@@ -320,60 +314,19 @@ jobs:
     if: always()
 
     steps:
-      - name: Download Test 1 Selenium Excel Report
-        uses: actions/download-artifact@v4
-        continue-on-error: true
-        with:
-          name: test-1-selenium-e2e-excel
-          path: all-test-excel-reports/1-selenium-e2e
-
-      - name: Download Test 2 Appium Excel Report
-        uses: actions/download-artifact@v4
-        continue-on-error: true
-        with:
-          name: test-2-appium-e2e-excel
-          path: all-test-excel-reports/2-appium-e2e
-
-      - name: Download Test 3 Security Excel & Markdown Reports
-        uses: actions/download-artifact@v4
-        continue-on-error: true
-        with:
-          name: test-3-security-excel-reports
-          path: all-test-excel-reports/3-security-assessment
-
-      - name: Download Test 4 Baseline / Load Excel Report
-        uses: actions/download-artifact@v4
-        continue-on-error: true
-        with:
-          name: test-4-baseline-load-excel
-          path: all-test-excel-reports/4-baseline-load-test
-
-      - name: Publish Combined Report Summary
+      - name: Publish 4-Test Run & Separate Excel Download Summary
         shell: bash
         run: |
           {
-            echo "## All 4 Test Suites — Execution & Excel Artifacts"
+            echo "## All 4 Test Suites — Execution & Separate Excel Artifacts"
             echo ""
-            echo "| Test Suite | Job Status | Downloadable Report(s) |"
-            echo "| :--- | :--- | :--- |"
-            echo "| 1. Selenium Web E2E (324 cases) | \`${{ needs.test-1-selenium-e2e.result }}\` | \`selenium-e2e-test-report.xlsx\` |"
-            echo "| 2. Appium Desktop + Mobile E2E (374 cases) | \`${{ needs.test-2-appium-e2e.result }}\` | \`appium-e2e-test-report.xlsx\` |"
-            echo "| 3. Security Assessment (SAST + SCA + DAST) | \`${{ needs.test-3-security-assessment.result }}\` | \`findings.xlsx\`, \`endpoint-inventory.xlsx\` |"
-            echo "| 4. Baseline / Load Test (100 VUs x 60s) | \`${{ needs.test-4-baseline-load.result }}\` | \`baseline-load-test-report.xlsx\` |"
-            echo ""
-            echo "### Bundled Files Included in \`all-4-test-excel-reports\` Artifact"
-            if [ -d all-test-excel-reports ]; then
-              find all-test-excel-reports -type f | sort
-            fi
+            echo "| # | Test Suite | Job Status | Downloadable Excel Artifact |"
+            echo "| :--- | :--- | :--- | :--- |"
+            echo "| 1 | Selenium Web E2E (324 cases) | \`${{ needs.test-1-selenium-e2e.result }}\` | \`1-selenium-e2e-excel-report\` (\`selenium-e2e-test-report.xlsx\`) |"
+            echo "| 2 | Appium Desktop + Mobile E2E (374 cases) | \`${{ needs.test-2-appium-e2e.result }}\` | \`2-appium-e2e-excel-report\` (\`appium-e2e-test-report.xlsx\`) |"
+            echo "| 3 | Security Assessment (SAST + SCA + DAST) | \`${{ needs.test-3-security-assessment.result }}\` | \`3-security-assessment-excel-report\` (\`findings.xlsx\`) |"
+            echo "| 4 | Baseline / Load Test (100 VUs x 60s) | \`${{ needs.test-4-baseline-load.result }}\` | \`4-baseline-load-excel-report\` (\`baseline-load-test-report.xlsx\`) |"
           } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload One-Click Combined Excel Bundle Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: all-4-test-excel-reports
-          path: all-test-excel-reports/
-          retention-days: 30
-          if-no-files-found: error
 
       - name: Verify All 4 Test Jobs Succeeded
         shell: bash
@@ -382,7 +335,7 @@ jobs:
              [ "${{ needs.test-2-appium-e2e.result }}" != "success" ] || \
              [ "${{ needs.test-3-security-assessment.result }}" != "success" ] || \
              [ "${{ needs.test-4-baseline-load.result }}" != "success" ]; then
-            echo "::error::One or more of the 4 test jobs failed, while all available Excel artifacts remain downloadable above."
+            echo "::error::One or more of the 4 test jobs failed."
             exit 1
           fi
-          echo "All 4 test suites passed and all Excel reports are bundled cleanly!"
+          echo "All 4 test suites passed and all 4 separate Excel reports are uploaded cleanly!"

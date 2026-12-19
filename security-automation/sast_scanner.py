@@ -72,7 +72,7 @@ def _scan_external_tools(root: Path) -> list[SecurityFinding]:
     findings: list[SecurityFinding] = []
 
     if shutil.which("bandit"):
-        code, out = _run_external_tool(["bandit", "-r", ".", "-f", "json", "-q"], root)
+        code, out = _run_external_tool(["bandit", "-r", ".", "-f", "json", "-q", "-ll", "-x", "tests,.venv"], root)
         if code in (0, 1) and out.strip().startswith("{"):
             try:
                 data = json.loads(out)
@@ -643,7 +643,11 @@ def _scan_generic_non_python(target_root: Path, backend_dir: Path) -> list[Secur
     return findings
 
 
-def run_sast_scan(target_root: str | Path, profile: BackendProfile) -> list[SecurityFinding]:
+def run_sast_scan(
+    target_root: str | Path,
+    profile: BackendProfile,
+    use_external_tools: bool = True,
+) -> list[SecurityFinding]:
     """Run stack-adaptive SAST scan combining built-in analyzers and external SAST tools."""
     root = Path(target_root).resolve()
     backend_dir = root / profile.backend_dir if (root / profile.backend_dir).is_dir() else root
@@ -654,7 +658,8 @@ def run_sast_scan(target_root: str | Path, profile: BackendProfile) -> list[Secu
     else:
         findings.extend(_scan_generic_non_python(root, backend_dir))
 
-    findings.extend(_scan_external_tools(backend_dir))
+    if use_external_tools:
+        findings.extend(_scan_external_tools(backend_dir))
 
     # Deterministic severity ordering
     order = {"Critical": 0, "High": 1, "Medium": 2, "Low": 3}

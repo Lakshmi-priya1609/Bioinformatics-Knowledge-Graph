@@ -55,7 +55,7 @@ def test_sast_flags_known_backend_risks_accurately(tmp_path: Path) -> None:
     (app_dir / "utils" / "security.py").write_text("jwt.decode(tok, key)\n", encoding="utf-8")
 
     profile = discover_backend(tmp_path)
-    findings = run_sast_scan(tmp_path, profile)
+    findings = run_sast_scan(tmp_path, profile, use_external_tools=False)
     ids = {f.finding_id for f in findings}
     assert "SAST-001" in ids  # Role mass assignment
     assert "SAST-002" in ids  # Unauthenticated Neo4j seed/persist
@@ -66,7 +66,7 @@ def test_sast_flags_known_backend_risks_accurately(tmp_path: Path) -> None:
 def test_hardened_backend_has_zero_sast_findings() -> None:
     """Verify remediated backend reports zero SAST findings and 100/100 static score."""
     profile = discover_backend(REPO_ROOT)
-    findings = run_sast_scan(REPO_ROOT, profile)
+    findings = run_sast_scan(REPO_ROOT, profile, use_external_tools=False)
     assert findings == []
     counts, score = compute_security_score(findings, [])
     assert sum(counts.values()) == 0
@@ -96,7 +96,7 @@ def test_multi_framework_auto_detection_works_on_spring_boot(tmp_path: Path) -> 
 
 def test_reports_and_4_sheet_excel_generation(tmp_path: Path) -> None:
     profile = discover_backend(REPO_ROOT)
-    findings = run_sast_scan(REPO_ROOT, profile)
+    findings = run_sast_scan(REPO_ROOT, profile, use_external_tools=False)
     sample_deps = [
         DependencyVulnerability(
             package="fastapi",

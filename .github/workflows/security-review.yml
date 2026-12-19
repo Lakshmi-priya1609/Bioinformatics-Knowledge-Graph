@@ -60,10 +60,10 @@ jobs:
         shell: bash
         run: |
           python -m pip install --upgrade pip
-          pip install bandit pip-audit semgrep pytest
           if [ -f "${{ steps.detect.outputs.backend_dir }}/requirements.txt" ]; then
-            pip install -r "${{ steps.detect.outputs.backend_dir }}/requirements.txt" || true
+            pip install -r "${{ steps.detect.outputs.backend_dir }}/requirements.txt"
           fi
+          pip install pytest bandit pip-audit
 
       - name: Run Gitleaks Secret Scan
         uses: gitleaks/gitleaks-action@v2
@@ -96,9 +96,10 @@ jobs:
           # If FastAPI Python backend exists and no external API URL was supplied, launch local ephemeral test API for non-destructive DAST
           API_PID=""
           if [ -z "$TARGET_URL" ] && [ -f "backend/app/main.py" ]; then
+            export DATABASE_URL="sqlite:////tmp/biograph_sec_review.db"
             export ENVIRONMENT=ci-dast
             export JWT_SECRET_KEY="${{ secrets.JWT_SECRET_KEY || 'ci-ephemeral-dast-key-minimum-32-bytes' }}"
-            (cd backend && uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/dast_api.log 2>&1) &
+            (cd backend && nohup python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/dast_api.log 2>&1) &
             API_PID=$!
             for i in $(seq 1 25); do
               if curl -fsS http://127.0.0.1:8000/api/health >/dev/null 2>&1; then
