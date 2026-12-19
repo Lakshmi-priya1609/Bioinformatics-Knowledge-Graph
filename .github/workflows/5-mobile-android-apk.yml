@@ -1,0 +1,101 @@
+name: "Mobile App: Build Android APK (Capacitor)"
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - "frontend/**"
+      - ".github/workflows/5-mobile-android-apk.yml"
+  pull_request:
+    branches: [ main, master ]
+    paths:
+      - "frontend/**"
+  workflow_dispatch:
+    inputs:
+      mobile_api_base_url:
+        description: "Optional default backend API URL baked into APK (defaults to http://10.0.2.2:8000/api)"
+        required: false
+        default: "http://10.0.2.2:8000/api"
+
+permissions:
+  contents: read
+
+jobs:
+  build-android-apk:
+    name: "Build Capacitor Android Debug APK"
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Set up Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Set up Android SDK & Gradle Cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install Android SDK Platforms & Licenses
+        shell: bash
+        run: |
+          if [ -z "${ANDROID_HOME:-}" ] && [ -d "/usr/local/lib/android/sdk" ]; then
+            export ANDROID_HOME="/usr/local/lib/android/sdk"
+            echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
+          fi
+          SDKMGR="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDKMGR" ]; then
+            yes | "$SDKMGR" --licenses >/dev/null 2>&1 || true
+            "$SDKMGR" "platforms;android-37" "build-tools;37.0.0" || true
+          fi
+
+      - name: Install Frontend Dependencies & Sync Capacitor Android
+        shell: bash
+        env:
+          VITE_MOBILE_API_BASE_URL: ${{ inputs.mobile_api_base_url || 'http://10.0.2.2:8000/api' }}
+        run: |
+          cd frontend
+          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+          npm run build
+          npx cap sync android
+
+      - name: Build Debug APK with Gradle
+        shell: bash
+        run: |
+          cd frontend/android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Verify APK & Publish Step Summary
+        shell: bash
+        run: |
+          APK_PATH="frontend/android/app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$APK_PATH" ]; then
+            echo "::error::Android APK was not produced at $APK_PATH"
+            exit 1
+          fi
+          ls -lh "$APK_PATH"
+          {
+            echo "## Mobile Android APK Build Complete"
+            echo "- Application ID: \`edu.biograph.ai\`"
+            echo "- Default Emulator Backend: \`${{ inputs.mobile_api_base_url || 'http://10.0.2.2:8000/api' }}\`"
+            echo "- Artifact: \`5-biograph-android-debug-apk\` (\`app-debug.apk\`)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Android APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: 5-biograph-android-debug-apk
+          path: frontend/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
+          if-no-files-found: error

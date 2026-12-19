@@ -1,0 +1,12 @@
+{
+  "appId": "edu.biograph.ai",
+  "appName": "BioGraph AI",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true
+  },
+  "android": {
+    "allowMixedContent": true
+  }
+}

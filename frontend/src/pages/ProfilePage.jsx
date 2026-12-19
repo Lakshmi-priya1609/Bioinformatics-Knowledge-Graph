@@ -1,6 +1,7 @@
 import { Building2, Calendar, Mail, ShieldCheck, UserCircle } from 'lucide-react'
 import { useAuth } from '../services/AuthContext'
 import { AcademicDisclaimer } from '../components/StatusViews'
+import MobileConnectionPanel from '../components/MobileConnectionPanel'
 
 export default function ProfilePage() {
   const { user, logout } = useAuth()
@@ -68,6 +69,8 @@ export default function ProfilePage() {
           </button>
         </div>
       </div>
+
+      <MobileConnectionPanel />
 
       <AcademicDisclaimer />
     </div>

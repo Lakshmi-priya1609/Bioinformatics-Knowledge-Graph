@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">BioGraph AI</string>
+    <string name="title_activity_main">BioGraph AI</string>
+    <string name="package_name">edu.biograph.ai</string>
+    <string name="custom_url_scheme">edu.biograph.ai</string>
+</resources>

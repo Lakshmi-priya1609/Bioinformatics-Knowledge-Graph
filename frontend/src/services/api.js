@@ -1,10 +1,60 @@
 import axios from 'axios'
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000/api'
+const DEFAULT_API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000/api'
+const API_URL_OVERRIDE_KEY = 'biograph_api_url'
 const TOKEN_KEY = 'biograph_token'
 
+export function isNativeMobileApp() {
+  return typeof window !== 'undefined' && Boolean(window.Capacitor?.isNativePlatform?.())
+}
+
+export function normalizeApiUrl(rawUrl) {
+  let clean = String(rawUrl || '').trim().replace(/\/+$/, '')
+  if (!clean) return ''
+  if (!clean.endsWith('/api')) clean = `${clean}/api`
+  return clean
+}
+
+export function getApiBaseUrl() {
+  if (typeof window !== 'undefined') {
+    const custom = localStorage.getItem(API_URL_OVERRIDE_KEY)
+    if (custom) return custom
+    if (isNativeMobileApp()) {
+      return import.meta.env.VITE_MOBILE_API_BASE_URL || 'http://10.0.2.2:8000/api'
+    }
+    const host = window.location.hostname
+    if (host && host !== 'localhost' && host !== '127.0.0.1') {
+      return `${window.location.protocol}//${host}:8000/api`
+    }
+  }
+  return DEFAULT_API_BASE_URL
+}
+
+export function setApiBaseUrl(rawUrl) {
+  const normalized = normalizeApiUrl(rawUrl)
+  if (typeof window !== 'undefined') {
+    if (normalized) {
+      localStorage.setItem(API_URL_OVERRIDE_KEY, normalized)
+    } else {
+      localStorage.removeItem(API_URL_OVERRIDE_KEY)
+    }
+  }
+  const active = getApiBaseUrl()
+  api.defaults.baseURL = active
+  return active
+}
+
+export function resetApiBaseUrl() {
+  if (typeof window !== 'undefined') {
+    localStorage.removeItem(API_URL_OVERRIDE_KEY)
+  }
+  const active = getApiBaseUrl()
+  api.defaults.baseURL = active
+  return active
+}
+
 export const api = axios.create({
-  baseURL: API_BASE_URL,
+  baseURL: getApiBaseUrl(),
   timeout: 30000,
   headers: {
     'Content-Type': 'application/json',
@@ -12,7 +62,10 @@ export const api = axios.create({
 })
 
 api.interceptors.request.use((config) => {
-  const token = localStorage.getItem(TOKEN_KEY)
+  if (!config.baseURL || config.baseURL === DEFAULT_API_BASE_URL) {
+    config.baseURL = getApiBaseUrl()
+  }
+  const token = typeof window !== 'undefined' ? localStorage.getItem(TOKEN_KEY) : null
   if (token) {
     config.headers.Authorization = `Bearer ${token}`
   }

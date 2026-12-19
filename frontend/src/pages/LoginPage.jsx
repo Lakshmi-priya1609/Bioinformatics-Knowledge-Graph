@@ -4,6 +4,7 @@ import { Loader2, Network } from 'lucide-react'
 import { useAuth } from '../services/AuthContext'
 import { extractApiError } from '../services/api'
 import { AcademicDisclaimer, ErrorBanner } from '../components/StatusViews'
+import MobileConnectionPanel from '../components/MobileConnectionPanel'
 
 export default function LoginPage() {
   const { login } = useAuth()
@@ -86,6 +87,8 @@ export default function LoginPage() {
         </p>
 
         <AcademicDisclaimer />
+
+        <MobileConnectionPanel />
       </div>
     </div>
   )

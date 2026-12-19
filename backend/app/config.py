@@ -15,7 +15,7 @@ class Settings(BaseSettings):
     debug: bool = False
     host: str = "127.0.0.1"
     port: int = 8000
-    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost,https://localhost,capacitor://localhost"
     log_level: str = "INFO"
 
     # Neo4j connection settings (supports both NEO4J_USER and AuraDB's NEO4J_USERNAME)
@@ -53,8 +53,22 @@ class Settings(BaseSettings):
 
     @property
     def cors_origins_list(self) -> list[str]:
-        """Parse comma-separated CORS origins into a clean list."""
-        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+        """Parse comma-separated CORS origins and include Capacitor app origins."""
+        origins = [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+        for cap_origin in ("http://localhost", "https://localhost", "capacitor://localhost"):
+            if cap_origin not in origins:
+                origins.append(cap_origin)
+        return origins
+
+    @property
+    def cors_origin_regex(self) -> str | None:
+        """Allow private RFC1918 LAN IPs and emulator loopback in non-production."""
+        if self.environment.strip().lower() == "production":
+            return None
+        return (
+            r"^https?://(localhost|127\.0\.0\.1|10\.\d{1,3}\.\d{1,3}\.\d{1,3}"
+            r"|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3})(:\d+)?$"
+        )
 
     @property
     def is_neo4j_configured(self) -> bool:
