@@ -2,6 +2,7 @@ import csv
 import io
 import json
 from typing import Any
+from xml.sax.saxutils import escape as xml_escape
 
 from fastapi import HTTPException, status
 from reportlab.lib import colors
@@ -198,6 +199,15 @@ class ReportService:
             return content, "application/json", f"biograph-report-{report.id}.json"
 
         if export_format == "csv":
+            def _csv_safe_cell(value: Any) -> Any:
+                """Neutralize CSV formula prefixes (=, +, -, @, tab, CR) on export."""
+                if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@", "\t", "\r")):
+                    return f"'{value}"
+                return value
+
+            def _csv_safe_row(values: list[Any]) -> list[Any]:
+                return [_csv_safe_cell(v) for v in values]
+
             buf = io.StringIO()
             writer = csv.writer(buf)
             writer.writerow(
@@ -221,6 +231,28 @@ class ReportService:
             if report.relationships:
                 for rel in report.relationships:
                     writer.writerow(
+                        _csv_safe_row(
+                            [
+                                report.id,
+                                report.title,
+                                report.search_query,
+                                report.selected_gene,
+                                report.selected_disease,
+                                report.selected_drug,
+                                rel.source,
+                                rel.relationship_type,
+                                rel.target,
+                                rel.confidence_score if rel.confidence_score is not None else "",
+                                rel.evidence_source,
+                                rel.publication_ref,
+                                rel.data_origin,
+                                rel.description,
+                            ]
+                        )
+                    )
+            else:
+                writer.writerow(
+                    _csv_safe_row(
                         [
                             report.id,
                             report.title,
@@ -228,60 +260,45 @@ class ReportService:
                             report.selected_gene,
                             report.selected_disease,
                             report.selected_drug,
-                            rel.source,
-                            rel.relationship_type,
-                            rel.target,
-                            rel.confidence_score if rel.confidence_score is not None else "",
-                            rel.evidence_source,
-                            rel.publication_ref,
-                            rel.data_origin,
-                            rel.description,
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            report.ai_summary,
                         ]
                     )
-            else:
-                writer.writerow(
-                    [
-                        report.id,
-                        report.title,
-                        report.search_query,
-                        report.selected_gene,
-                        report.selected_disease,
-                        report.selected_drug,
-                        "",
-                        "",
-                        "",
-                        "",
-                        "",
-                        "",
-                        "",
-                        report.ai_summary,
-                    ]
                 )
             return buf.getvalue().encode("utf-8"), "text/csv", f"biograph-report-{report.id}.csv"
 
-        # PDF export using reportlab
+        # PDF export using reportlab (XML-escape all dynamic strings before Paragraph parsing)
+        def _safe_pdf_text(val: Any) -> str:
+            return xml_escape(str(val if val is not None else ""))
+
         pdf_buf = io.BytesIO()
-        doc = SimpleDocTemplate(pdf_buf, pagesize=letter, title=report.title)
+        doc = SimpleDocTemplate(pdf_buf, pagesize=letter, title=_safe_pdf_text(report.title))
         styles = getSampleStyleSheet()
         elements = [
-            Paragraph(report.title, styles["Title"]),
+            Paragraph(_safe_pdf_text(report.title), styles["Title"]),
             Spacer(1, 8),
             Paragraph(
-                f"<b>Generated:</b> {report.created_at.strftime('%Y-%m-%d %H:%M UTC')} | "
-                f"<b>Search Query:</b> {report.search_query or '—'}",
+                f"<b>Generated:</b> {_safe_pdf_text(report.created_at.strftime('%Y-%m-%d %H:%M UTC'))} | "
+                f"<b>Search Query:</b> {_safe_pdf_text(report.search_query or '—')}",
                 styles["Normal"],
             ),
             Paragraph(
-                f"<b>Gene:</b> {report.selected_gene or '—'} | "
-                f"<b>Disease:</b> {report.selected_disease or '—'} | "
-                f"<b>Drug:</b> {report.selected_drug or '—'}",
+                f"<b>Gene:</b> {_safe_pdf_text(report.selected_gene or '—')} | "
+                f"<b>Disease:</b> {_safe_pdf_text(report.selected_disease or '—')} | "
+                f"<b>Drug:</b> {_safe_pdf_text(report.selected_drug or '—')}",
                 styles["Normal"],
             ),
             Spacer(1, 12),
             Paragraph("AI-Generated Summary", styles["Heading2"]),
-            Paragraph(report.ai_summary or "No summary generated.", styles["BodyText"]),
+            Paragraph(_safe_pdf_text(report.ai_summary or "No summary generated."), styles["BodyText"]),
             Spacer(1, 12),
-            Paragraph(f"Relationships & Evidence ({len(report.relationships)})", styles["Heading2"]),
+            Paragraph(f"Relationships &amp; Evidence ({len(report.relationships)})", styles["Heading2"]),
         ]
 
         if report.relationships:
@@ -317,14 +334,14 @@ class ReportService:
                 [
                     Spacer(1, 12),
                     Paragraph("Data Source References", styles["Heading2"]),
-                    Paragraph(", ".join(report.references), styles["BodyText"]),
+                    Paragraph(_safe_pdf_text(", ".join(report.references)), styles["BodyText"]),
                 ]
             )
 
         elements.extend(
             [
                 Spacer(1, 14),
-                Paragraph(f"<i>Disclaimer: {report.disclaimer}</i>", styles["BodyText"]),
+                Paragraph(f"<i>Disclaimer: {_safe_pdf_text(report.disclaimer)}</i>", styles["BodyText"]),
             ]
         )
         doc.build(elements)

@@ -1,9 +1,10 @@
 from fastapi import APIRouter, Depends, Query
 
+from app.database.app_store import UserRecord
 from app.models.biomedical import DrugDetailResponse, DrugSearchResponse
 from app.services.biomedical_service import BiomedicalService, get_biomedical_service
 from app.services.history_service import record_search_event
-from app.utils.security import get_optional_current_user
+from app.utils.security import get_current_user
 
 router = APIRouter(prefix="/drugs", tags=["Drugs"])
 
@@ -18,11 +19,11 @@ async def search_drugs(
     q: str = Query(..., min_length=1, description="Drug name or ChEMBL identifier"),
     limit: int = Query(default=10, ge=1, le=50),
     service: BiomedicalService = Depends(get_biomedical_service),
-    user_id: int | None = Depends(get_optional_current_user),
+    current_user: UserRecord = Depends(get_current_user),
 ) -> DrugSearchResponse:
     """Search ChEMBL and Open Targets for matching drugs or experimental compounds."""
     results = await service.search_drugs(query=q, limit=limit)
-    record_search_event(user_id=user_id, entity_type="Drug", query_text=q, action_type="search")
+    record_search_event(user_id=current_user.id, entity_type="Drug", query_text=q, action_type="search")
     return DrugSearchResponse(query=q, total=len(results), results=results)
 
 
@@ -39,12 +40,12 @@ async def get_drug(
     drug_id: str,
     save_to_graph: bool = Query(default=True, description="Save retrieved data into Neo4j"),
     service: BiomedicalService = Depends(get_biomedical_service),
-    user_id: int | None = Depends(get_optional_current_user),
+    current_user: UserRecord = Depends(get_current_user),
 ) -> DrugDetailResponse:
     """Retrieve full drug profile by ChEMBL ID or drug name."""
     detail = await service.get_drug_detail(drug_identifier=drug_id, save_to_graph=save_to_graph)
     record_search_event(
-        user_id=user_id,
+        user_id=current_user.id,
         entity_type="Drug",
         query_text=drug_id,
         action_type="detail",

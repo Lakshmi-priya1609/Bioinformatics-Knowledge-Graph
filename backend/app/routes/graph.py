@@ -1,6 +1,7 @@
 from pathlib import Path
 from fastapi import APIRouter, Depends, Query
 
+from app.database.app_store import UserRecord
 from app.database.neo4j_db import Neo4jDatabase, get_neo4j_db
 from app.models.graph import (
     DataOrigin,
@@ -15,7 +16,7 @@ from app.models.graph import (
 )
 from app.services.graph_service import GraphService
 from app.services.history_service import record_search_event
-from app.utils.security import get_optional_current_user
+from app.utils.security import get_current_user
 
 router = APIRouter(prefix="/graph", tags=["Knowledge Graph (Neo4j)"])
 
@@ -33,6 +34,7 @@ def get_graph_service(db: Neo4jDatabase = Depends(get_neo4j_db)) -> GraphService
     summary="Get Neo4j node and relationship counts",
 )
 async def graph_stats(
+    _current_user: UserRecord = Depends(get_current_user),
     service: GraphService = Depends(get_graph_service),
 ) -> GraphStatsResponse:
     """Return actual counts of stored Gene, Disease, Drug nodes and relationships."""
@@ -49,6 +51,7 @@ async def graph_stats(
     ),
 )
 async def seed_sample_dataset(
+    _current_user: UserRecord = Depends(get_current_user),
     service: GraphService = Depends(get_graph_service),
 ) -> SeedResultResponse:
     """Seed Neo4j with the starter CSV dataset for Phase 3 verification."""
@@ -62,6 +65,7 @@ async def seed_sample_dataset(
 )
 async def graph_overview(
     limit: int = Query(default=60, ge=1, le=200),
+    _current_user: UserRecord = Depends(get_current_user),
     service: GraphService = Depends(get_graph_service),
 ) -> OverviewGraphResponse:
     """Return a bounded overview of stored Gene, Disease, Drug nodes and edges."""
@@ -77,6 +81,7 @@ async def search_graph(
     q: str = Query(..., min_length=1, description="Gene symbol, disease name, drug name, or ID"),
     entity_type: EntityType | None = Query(default=None, description="Optional node label filter"),
     limit: int = Query(default=20, ge=1, le=100),
+    _current_user: UserRecord = Depends(get_current_user),
     service: GraphService = Depends(get_graph_service),
 ) -> GraphSearchResponse:
     """Search stored Gene, Disease, and Drug nodes in Neo4j."""
@@ -94,6 +99,7 @@ async def list_relationships(
     data_origin: DataOrigin | None = Query(default=None),
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=25, ge=1, le=100),
+    _current_user: UserRecord = Depends(get_current_user),
     service: GraphService = Depends(get_graph_service),
 ) -> RelationshipListResponse:
     """Retrieve paginated relationships with evidence metadata."""
@@ -121,14 +127,14 @@ async def get_entity_graph(
     entity_id: str,
     limit: int = Query(default=50, ge=1, le=200),
     service: GraphService = Depends(get_graph_service),
-    user_id: int | None = Depends(get_optional_current_user),
+    current_user: UserRecord = Depends(get_current_user),
 ) -> SubgraphResponse:
     """Retrieve a specific entity and its connected nodes and relationships from Neo4j."""
     subgraph = await service.get_entity_subgraph(
         entity_type=entity_type, entity_id=entity_id, limit=limit
     )
     record_search_event(
-        user_id=user_id,
+        user_id=current_user.id,
         entity_type=entity_type,
         query_text=entity_id,
         action_type="graph",

@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends
 
+from app.database.app_store import UserRecord
 from app.models.ai import (
     AIAskRequest,
     AIAskResponse,
@@ -7,6 +8,7 @@ from app.models.ai import (
     AISummarizeResponse,
 )
 from app.services.ai_service import AIService, get_ai_service
+from app.utils.security import get_current_user
 
 router = APIRouter(prefix="/ai", tags=["AI Analysis"])
 
@@ -22,6 +24,7 @@ router = APIRouter(prefix="/ai", tags=["AI Analysis"])
 )
 async def ask_ai(
     payload: AIAskRequest,
+    _current_user: UserRecord = Depends(get_current_user),
     service: AIService = Depends(get_ai_service),
 ) -> AIAskResponse:
     """Answer natural-language questions about Genes, Diseases, and Drugs using Neo4j."""
@@ -35,6 +38,7 @@ async def ask_ai(
 )
 async def summarize_graph(
     payload: AISummarizeRequest,
+    _current_user: UserRecord = Depends(get_current_user),
     service: AIService = Depends(get_ai_service),
 ) -> AISummarizeResponse:
     """Generate a structured summary of a subgraph or Neo4j network overview."""

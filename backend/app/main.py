@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+import anyio
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -27,6 +28,8 @@ logger = configure_logging(settings.log_level)
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     """Connect to Neo4j, PostgreSQL, and MongoDB on startup (when configured) and close cleanly."""
+    limiter = anyio.to_thread.current_default_thread_limiter()
+    limiter.total_tokens = 128
     neo4j_db = get_neo4j_db()
     postgres_db = get_postgres_db()
     mongo_db = get_mongo_db()
@@ -41,6 +44,8 @@ async def lifespan(_app: FastAPI):
         mongo_db.close()
 
 
+is_production = settings.environment.strip().lower() == "production"
+
 app = FastAPI(
     title=settings.app_name,
     description=(
@@ -48,22 +53,59 @@ app = FastAPI(
         "For academic research and educational exploration only."
     ),
     version=settings.app_version,
-    docs_url="/docs",
-    redoc_url="/redoc",
-    openapi_url="/openapi.json",
+    docs_url=None if is_production else "/docs",
+    redoc_url=None if is_production else "/redoc",
+    openapi_url=None if is_production else "/openapi.json",
     lifespan=lifespan,
 )
 
+
+class SecurityHeadersMiddleware:
+    """Pure ASGI HTTP security headers middleware with zero BaseHTTPMiddleware stream overhead."""
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        path = scope.get("path", "")
+
+        async def send_with_headers(message) -> None:
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers", []))
+                headers.extend(
+                    [
+                        (b"x-content-type-options", b"nosniff"),
+                        (b"x-frame-options", b"DENY"),
+                        (b"referrer-policy", b"no-referrer"),
+                        (b"strict-transport-security", b"max-age=31536000; includeSubDomains"),
+                    ]
+                )
+                if not path.startswith(("/docs", "/redoc")):
+                    headers.append((b"content-security-policy", b"default-src 'self'; frame-ancestors 'none'"))
+                if path.startswith("/api/auth"):
+                    headers.append((b"cache-control", b"no-store"))
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
+app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Accept"],
 )
 app.add_middleware(
     InMemoryRateLimitMiddleware,
     max_requests_per_minute=settings.rate_limit_per_minute,
+    auth_max_requests_per_minute=settings.auth_rate_limit_per_minute,
 )
 
 

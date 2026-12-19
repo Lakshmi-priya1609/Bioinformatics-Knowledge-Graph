@@ -1,4 +1,6 @@
+import asyncio
 import logging
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -30,6 +32,17 @@ from app.utils.normalizer import (
     normalize_disease_id,
     normalize_drug_id,
 )
+
+def _validate_safe_identifier(value: str, label: str = "identifier") -> str:
+    """Reject URL path-traversal characters, query delimiters, and empty inputs cleanly."""
+    clean = clean_text(value)
+    if not clean or any(tok in clean for tok in ("/", "\\", "..", "?", "#")):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Invalid {label} format.",
+        )
+    return clean
+
 
 logger = logging.getLogger("biograph_ai.biomedical")
 
@@ -144,7 +157,7 @@ class BiomedicalService:
         self, gene_identifier: str, save_to_graph: bool = True
     ) -> GeneDetailResponse:
         """Retrieve normalized gene details, UniProt function, diseases, and drugs; save to Neo4j."""
-        identifier = clean_text(gene_identifier)
+        identifier = _validate_safe_identifier(gene_identifier, "gene identifier")
         mygene_hits = await self.api.search_mygene(identifier, size=5)
         matched_hit = None
         upper_id = identifier.upper()
@@ -167,19 +180,26 @@ class BiomedicalService:
             if ot_hits:
                 ensembl_id = clean_text(ot_hits[0].get("id"))
 
-        ot_target = (
-            await self.api.fetch_opentargets_target(ensembl_id, disease_limit=15)
-            if ensembl_id
-            else None
-        )
+        uniprot_id = _extract_uniprot_id(matched_hit) if matched_hit else ""
+        if ensembl_id and uniprot_id:
+            ot_target, uniprot_entry = await asyncio.gather(
+                self.api.fetch_opentargets_target(ensembl_id, disease_limit=15),
+                self.api.fetch_uniprot_entry(uniprot_id),
+            )
+        else:
+            ot_target = (
+                await self.api.fetch_opentargets_target(ensembl_id, disease_limit=15)
+                if ensembl_id
+                else None
+            )
+            uniprot_entry = await self.api.fetch_uniprot_entry(uniprot_id) if uniprot_id else None
+
         if matched_hit is None and ot_target is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Gene '{gene_identifier}' was not found in MyGene.info or Open Targets.",
             )
 
-        uniprot_id = _extract_uniprot_id(matched_hit) if matched_hit else ""
-        uniprot_entry = await self.api.fetch_uniprot_entry(uniprot_id) if uniprot_id else None
         uniprot_function = _extract_uniprot_function(uniprot_entry)
 
         sources: list[str] = []
@@ -365,7 +385,8 @@ class BiomedicalService:
         self, disease_identifier: str, save_to_graph: bool = True
     ) -> DiseaseDetailResponse:
         """Retrieve normalized disease details, associated genes, and related drugs; save to Neo4j."""
-        normalized_id = normalize_disease_id(disease_identifier)
+        safe_id = _validate_safe_identifier(disease_identifier, "disease identifier")
+        normalized_id = normalize_disease_id(safe_id)
         ot_disease = await self.api.fetch_opentargets_disease(normalized_id, target_limit=15)
         if ot_disease is None:
             hits = await self.api.search_opentargets(disease_identifier, ["disease"], size=1)
@@ -516,8 +537,13 @@ class BiomedicalService:
 
     # ---------------- DRUG ----------------
     async def search_drugs(self, query: str, limit: int = 10) -> list[DrugSearchHit]:
-        """Search drugs and compounds via ChEMBL with Open Targets fallback."""
-        molecules = await self.api.search_chembl_molecules(query, limit=limit)
+        """Search drugs and compounds via ChEMBL with concurrent fast Open Targets fallback."""
+        chembl_res, ot_res = await asyncio.gather(
+            asyncio.wait_for(self.api.search_chembl_molecules(query, limit=limit), timeout=10.0),
+            self.api.search_opentargets(query, ["drug"], size=limit),
+            return_exceptions=True,
+        )
+        molecules = chembl_res if isinstance(chembl_res, list) else []
         raw_records: list[dict[str, Any]] = []
         for mol in molecules:
             chembl_id = normalize_drug_id(mol.get("molecule_chembl_id"))
@@ -538,7 +564,7 @@ class BiomedicalService:
             )
 
         if not raw_records:
-            ot_hits = await self.api.search_opentargets(query, ["drug"], size=limit)
+            ot_hits = ot_res if isinstance(ot_res, list) else []
             for hit in ot_hits:
                 raw_records.append(
                     {
@@ -559,7 +585,13 @@ class BiomedicalService:
         self, drug_identifier: str, save_to_graph: bool = True
     ) -> DrugDetailResponse:
         """Retrieve normalized drug info, MoA, targets, indications, and ChEMBL bioactivities."""
-        chembl_id = normalize_drug_id(drug_identifier)
+        safe_id = _validate_safe_identifier(drug_identifier, "drug identifier")
+        chembl_id = normalize_drug_id(safe_id)
+        if chembl_id.startswith("CHEMBL") and not re.fullmatch(r"CHEMBL\d+", chembl_id):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Invalid ChEMBL drug identifier format.",
+            )
         if not chembl_id.startswith("CHEMBL"):
             hits = await self.search_drugs(drug_identifier, limit=1)
             if not hits:
@@ -569,16 +601,17 @@ class BiomedicalService:
                 )
             chembl_id = hits[0].drug_id
 
-        ot_drug = await self.api.fetch_opentargets_drug(chembl_id)
-        ch_mol = await self.api.fetch_chembl_molecule(chembl_id)
+        ot_drug, ch_mol, ch_mechs, ch_acts = await asyncio.gather(
+            self.api.fetch_opentargets_drug(chembl_id),
+            self.api.fetch_chembl_molecule(chembl_id),
+            self.api.fetch_chembl_mechanisms(chembl_id),
+            self.api.fetch_chembl_activities(chembl_id, limit=10),
+        )
         if ot_drug is None and ch_mol is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Drug '{chembl_id}' was not found in ChEMBL or Open Targets.",
             )
-
-        ch_mechs = await self.api.fetch_chembl_mechanisms(chembl_id)
-        ch_acts = await self.api.fetch_chembl_activities(chembl_id, limit=10)
 
         sources: list[str] = []
         if ot_drug:

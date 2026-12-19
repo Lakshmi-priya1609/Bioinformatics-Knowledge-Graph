@@ -65,19 +65,17 @@ class MongoDatabase:
     def check_health(self) -> dict[str, str]:
         """Return non-throwing MongoDB connectivity status for /api/health."""
         if not self.settings.is_mongodb_configured:
-            return {
-                "status": "not_configured",
-                "detail": "Set MONGODB_URI in backend/.env",
-            }
+            return {"status": "not_configured"}
         try:
             if self.client is None:
                 if not self.connect():
-                    return {"status": "disconnected", "detail": "Unable to connect to MongoDB"}
+                    return {"status": "disconnected"}
             assert self.client is not None
             self.client.admin.command("ping")
-            return {"status": "connected", "database": self.settings.mongodb_database}
+            return {"status": "connected"}
         except Exception as exc:
-            return {"status": "disconnected", "detail": str(exc)}
+            logger.warning("MongoDB health check failed: %s", exc)
+            return {"status": "disconnected"}
 
 
 _mongo_db: MongoDatabase | None = None

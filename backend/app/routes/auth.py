@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.security import HTTPAuthorizationCredentials
 
 from app.config import Settings, get_settings
 from app.database.app_store import AppDataStore, UserRecord, get_app_store
@@ -9,9 +10,11 @@ from app.models.auth import (
     UserRegisterRequest,
 )
 from app.utils.security import (
+    bearer_scheme,
     create_access_token,
     get_current_user,
     hash_password,
+    revoke_token,
     verify_password,
 )
 
@@ -54,7 +57,7 @@ def register_user(
         email=normalized_email,
         hashed_password=hash_password(payload.password),
         institution=payload.institution.strip(),
-        role=payload.role.strip() or "Academic Researcher",
+        role="Academic Researcher",
     )
 
     token = create_access_token(user_id=user.id, email=user.email, settings=settings)
@@ -89,6 +92,21 @@ def login_user(
     response_model=UserProfileResponse,
     summary="Get authenticated user's profile",
 )
-def get_profile(current_user: UserRecord = Depends(get_current_user)) -> UserProfileResponse:
+async def get_profile(current_user: UserRecord = Depends(get_current_user)) -> UserProfileResponse:
     """Return profile details for the currently authenticated user."""
     return _to_profile(current_user)
+
+
+@router.post(
+    "/logout",
+    summary="Revoke the active Bearer access token",
+)
+def logout_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    _current_user: UserRecord = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, str]:
+    """Invalidate the caller's active JWT by recording its jti until expiry."""
+    if credentials and credentials.credentials:
+        revoke_token(credentials.credentials, settings)
+    return {"message": "Signed out and access token revoked."}

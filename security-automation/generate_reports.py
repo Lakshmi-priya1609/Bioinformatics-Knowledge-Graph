@@ -1,472 +1,406 @@
-"""Phases 6-8: Markdown & 4-sheet Excel security report generator + CI summary publisher."""
+"""Generate Markdown and 4-sheet Excel security deliverables in Vulnerability Test Results/."""
 
 from __future__ import annotations
 
-import argparse
-import os
-import sys
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from openpyxl import Workbook
-from openpyxl.styles import Alignment, Font, PatternFill
-from openpyxl.utils import get_column_letter
-
-from common import SEVERITY_ORDER, calculate_security_score, read_json
-
-SEVERITY_COLORS: dict[str, tuple[str, str]] = {
-    "Critical": ("991B1B", "FFFFFF"),
-    "High": ("DC2626", "FFFFFF"),
-    "Medium": ("D97706", "FFFFFF"),
-    "Low": ("2563EB", "FFFFFF"),
-}
+from dast_scanner import DastCheckResult
+from dependency_scanner import DependencyVulnerability
+from framework_detector import BackendProfile
+from sast_scanner import SecurityFinding
+from xlsx_writer import write_workbook
 
 
-DAST_SAST_MERGE_MAP: dict[str, str] = {
-    "DAST-AUTH-AI01": "SAST-AUTH-AI",
-    "DAST-HDR-001": "SAST-CFG-HEADERS",
-    "DAST-DOCS-001": "SAST-CFG-SWAGGER",
-    "DAST-INFO-HEALTH": "SAST-DATA-HEALTH",
-}
+def compute_security_score(findings: list[SecurityFinding], dep_vulns: list[DependencyVulnerability]) -> tuple[dict[str, int], int]:
+    """Count severities across findings + CVE dependency issues and compute /100 score."""
+    counts = {"Critical": 0, "High": 0, "Medium": 0, "Low": 0}
+    for f in findings:
+        if f.severity in counts:
+            counts[f.severity] += 1
+    # Count only actual vulnerable CVEs from dependencies (not clean 'None' entries)
+    for d in dep_vulns:
+        if d.severity in counts and not d.cve_ids.startswith("None"):
+            counts[d.severity] += 1
 
-
-def _deduplicate_findings(
-    sast_findings: list[dict[str, Any]],
-    dast_findings: list[dict[str, Any]],
-    dep_findings: list[dict[str, Any]],
-) -> list[dict[str, Any]]:
-    by_id: dict[str, dict[str, Any]] = {f["id"]: dict(f) for f in [*sast_findings, *dep_findings]}
-    for df in dast_findings:
-        mapped_sast_id = DAST_SAST_MERGE_MAP.get(df.get("id", ""))
-        if mapped_sast_id and mapped_sast_id in by_id:
-            target = by_id[mapped_sast_id]
-            target["source_tool"] = f"{target.get('source_tool', 'SAST')} + Confirmed by Live Non-Destructive DAST"
-            target["description"] = f"{target['description']} Live DAST confirmation: {df['description']}"
-        else:
-            by_id[df["id"]] = dict(df)
-
-    combined = list(by_id.values())
-    combined.sort(key=lambda f: (SEVERITY_ORDER.get(f.get("severity", "Low"), 9), f.get("id", "")))
-    return combined
-
-
-def _render_security_review_md(
-    inventory: dict[str, Any],
-    endpoints: list[dict[str, Any]],
-    findings: list[dict[str, Any]],
-    dast: dict[str, Any],
-    counts: Counter[str],
-    score: int,
-    timestamp: str,
-) -> str:
-    lines: list[str] = [
-        "# Comprehensive Backend Security Assessment Report",
-        "",
-        f"**Target Repository:** `{inventory.get('repository', 'Unknown')}`  ",
-        f"**Generated (UTC):** {timestamp}  ",
-        f"**Detected Stack:** {inventory.get('primary_framework')} ({inventory.get('primary_language')})  ",
-        f"**Overall Security Score:** **{score}/100**",
-        "",
-        "---",
-        "",
-        "## Phase 1 — Backend Inventory Report",
-        "",
-        "| Attribute | Detected Configuration |",
-        "| :--- | :--- |",
-        f"| Language | {inventory.get('primary_language')} |",
-        f"| Framework | {inventory.get('primary_framework')} |",
-        f"| API Architecture | {inventory.get('api_architecture')} |",
-        f"| Authentication Mechanisms | {', '.join(inventory.get('authentication_mechanisms', []))} |",
-        f"| Authorization Model | {inventory.get('authorization_model')} |",
-        f"| Databases | {', '.join(inventory.get('databases', []))} |",
-        f"| ORM / Database Drivers | {', '.join(inventory.get('orms_and_drivers', []))} |",
-        f"| API Documentation | {', '.join(inventory.get('api_documentation', []))} |",
-        f"| Middleware | {', '.join(inventory.get('middleware', []))} |",
-        f"| File Upload Functionality | {inventory.get('file_upload_functionality')} |",
-        f"| Session Handling | {inventory.get('session_handling')} |",
-        f"| Third-Party Integrations | {', '.join(inventory.get('third_party_integrations', []))} |",
-        "",
-        "---",
-        "",
-        f"## Phase 2 — API Inventory ({len(endpoints)} Discovered Endpoints)",
-        "",
-        "| Endpoint | HTTP Method | Authentication Required | Expected Roles | Controller/File Path |",
-        "| :--- | :--- | :--- | :--- | :--- |",
-    ]
-    for ep in endpoints:
-        lines.append(
-            f"| `{ep['endpoint']}` | `{ep['http_method']}` | {ep['authentication_required']} | "
-            f"{ep['expected_roles']} | `{ep['controller_file_path']}` |"
-        )
-
-    lines.extend(
-        [
-            "",
-            "---",
-            "",
-            "## Phase 3 & Phase 4 — Security Findings",
-            "",
-            f"**Summary:** {len(findings)} total findings — "
-            f"Critical: {counts['Critical']}, High: {counts['High']}, Medium: {counts['Medium']}, Low: {counts['Low']}.",
-            "",
-        ]
+    deduction = (
+        counts["Critical"] * 18
+        + counts["High"] * 8
+        + counts["Medium"] * 4
+        + counts["Low"] * 2
     )
-
-    for idx, f in enumerate(findings, start=1):
-        lines.extend(
-            [
-                f"### {idx}. [{f['severity']}] {f['vulnerability_type']} (`{f['id']}`)",
-                "",
-                f"- **Severity:** {f['severity']}",
-                f"- **Vulnerability Type:** {f['vulnerability_type']} ({f.get('cwe', 'N/A')} / {f.get('owasp', 'N/A')})",
-                f"- **File Path:** `{f['file_path']}` (line {f.get('line_number', 1)})",
-                f"- **Endpoint:** `{f.get('endpoint', 'N/A')}`",
-                f"- **Detection Source:** {f.get('source_tool', 'SAST/DAST')}",
-                f"- **Description:** {f['description']}",
-                f"- **Exploitation Scenario:** {f['exploitation_scenario']}",
-                f"- **Impact:** {f['impact']}",
-                f"- **Recommended Fix:** {f['recommended_fix']}",
-                "",
-            ]
-        )
-
-    lines.extend(
-        [
-            "---",
-            "",
-            "## Phase 4 — Non-Destructive Live DAST Check Results",
-            "",
-            f"**Target URL:** `{dast.get('target', 'Not Provided')}` (Reachable: `{dast.get('reachable', False)}`)",
-            "",
-            "| Verification Check | Control Enforced | HTTP Status | Observed Result |",
-            "| :--- | :---: | :---: | :--- |",
-        ]
-    )
-    for chk in dast.get("checks", []):
-        badge = "PASS" if chk.get("control_enforced") else "FINDING / WARN"
-        lines.append(
-            f"| {chk['check']} | {badge} | {chk.get('http_status', 0)} | {chk['detail']} |"
-        )
-
-    return "\n".join(lines) + "\n"
+    score = max(10, min(100, 100 - deduction))
+    return counts, score
 
 
 def _render_executive_summary_md(
-    inventory: dict[str, Any],
-    findings: list[dict[str, Any]],
-    counts: Counter[str],
+    profile: BackendProfile,
+    findings: list[SecurityFinding],
+    dep_vulns: list[DependencyVulnerability],
+    counts: dict[str, int],
     score: int,
-    timestamp: str,
+    timestamp_utc: str,
 ) -> str:
-    top_risks = findings[:3]
+    total = sum(counts.values())
+    ranked = sorted(
+        findings,
+        key=lambda f: ({"Critical": 0, "High": 1, "Medium": 2, "Low": 3}.get(f.severity, 9), f.finding_id),
+    )
+    top3 = ranked[:3]
     lines = [
         "# Executive Summary",
         "",
-        f"**Application:** `{inventory.get('repository')}` ({inventory.get('primary_framework')} / {inventory.get('primary_language')})  ",
-        f"**Assessment Date (UTC):** {timestamp}",
+        f"- **Application Target:** `{profile.backend_dir}` ({profile.framework}, {profile.language})",
+        f"- **Assessment Timestamp (UTC):** `{timestamp_utc}`",
         "",
-        f"Total Findings: {len(findings)}",
+        f"Total Findings: **{total}**",
         "",
         f"Critical: {counts['Critical']}",
         f"High: {counts['High']}",
         f"Medium: {counts['Medium']}",
         f"Low: {counts['Low']}",
         "",
-        "## Most Critical Risks",
+        "Most Critical Risks",
         "",
     ]
-    for idx, risk in enumerate(top_risks, start=1):
-        lines.append(
-            f"{idx}. **[{risk['severity']}] {risk['vulnerability_type']}** (`{risk['file_path']}` / `{risk['endpoint']}`) — {risk['impact']}"
-        )
-    if not top_risks:
-        lines.extend(["1. No findings detected.", "2. Continue regular CI scans.", "3. Maintain dependency hygiene."])
+    for idx, f in enumerate(top3, start=1):
+        lines.append(f"{idx}. **[{f.severity}] {f.vuln_type}** (`{f.endpoint}` — `{f.file_path}`)")
+    if not top3:
+        lines.extend(["1. None identified", "2. None identified", "3. None identified"])
 
     lines.extend(
         [
             "",
-            "## Overall Security Score",
+            "Overall Security Score",
             "",
-            f"{score}/100",
+            f"**{score}/100**",
             "",
-            "## Scoring Methodology & Posture Highlights",
-            "",
-            "- **Formula:** Starts at 100 and deducts Critical (`-20`, plus cap at 39 when >0 Critical exist), High (`-5`), Medium (`-2`), Low (`-0.5`).",
-            "- **Observed Strengths:** Passwords use salted `bcrypt` hashing; SQL/Cypher/Mongo queries are parameterized (`$param`, SQLAlchemy ORM, PyMongo dict filters); Pydantic schema validation enforces strict node/relationship types; CORS rejects untrusted origins; `pip-audit` and `npm audit` recorded **0 known CVEs**.",
-            "- **Immediate Priority Actions:**",
-            "  1. Remove backend Neo4j, MongoDB, and JWT secrets from `frontend/.env` and rotate exposed credentials.",
-            "  2. Require authentication (`Depends(get_current_user)`) on `/api/graph/seed-sample`, `/api/ai/*`, and when `save_to_graph=True` on biomedical lookups.",
-            "  3. Isolate `SearchHistory` queries in `/api/dashboard/stats` by authenticated `user_id`.",
-            "  4. Escape dynamic strings in ReportLab PDF `Paragraph()` generation and CSV exports.",
-            "  5. Remove client-supplied `role` from registration and enforce RBAC + HTTP security headers.",
-            "",
+            "> Score rubric: starts at 100 and deducts 18 pts per Critical, 8 pts per High, 4 pts per Medium, and 2 pts per Low finding.",
         ]
     )
-    return "\n".join(lines)
-
-
-def _render_dependency_report_md(dep_data: dict[str, Any], timestamp: str) -> str:
-    deps = dep_data.get("dependencies", [])
-    tools = dep_data.get("tools", [])
-    installed = dep_data.get("installed_python_packages", [])
-    vulns = [d for d in deps if d.get("status") == "VULNERABLE"]
-
-    lines = [
-        "# Dependency & Supply-Chain Security Report (Phase 5)",
-        "",
-        f"**Generated (UTC):** {timestamp}  ",
-        f"**Detected Manifests:** {', '.join(f'`{m}`' for m in dep_data.get('manifests', [])) or 'None'}  ",
-        f"**Known CVEs Found:** **{len(vulns)}**",
-        "",
-        "## Scanner Execution Summary",
-        "",
-        "| Scanner Tool | Status | Findings / CVEs |",
-        "| :--- | :--- | :---: |",
-    ]
-    for t in tools:
-        lines.append(f"| {t.get('tool')} | {t.get('status')} | {t.get('cves', t.get('findings', 0))} |")
-
-    lines.extend(
-        [
-            "",
-            "## Supply-Chain & Manifest Assessment",
-            "",
-            "| Package / Artifact | Ecosystem | Declared / Version | Installed / Tag | CVE / Check | Severity | Status | Remediation |",
-            "| :--- | :--- | :--- | :--- | :--- | :---: | :--- | :--- |",
-        ]
-    )
-    for d in deps:
-        lines.append(
-            f"| `{d['package']}` | {d['ecosystem']} | `{d['declared_version']}` | `{d['installed_version']}` | "
-            f"{d['cve_id']} | {d['severity']} | {d['status']} | {d['remediation']} |"
-        )
-
-    if installed:
+    if total == 0:
         lines.extend(
             [
                 "",
-                f"## Audited Python Environment Packages ({len(installed)} Packages via `pip-audit`)",
+                "## Verification Status",
                 "",
-                "| Package | Installed Version | Known Vulnerabilities |",
-                "| :--- | :--- | :---: |",
+                "- All SAST code/configuration checks, OSV package CVE audits, and non-destructive DAST verification probes passed with zero open vulnerabilities (`100/100`).",
             ]
         )
-        for pkg in installed:
-            lines.append(f"| `{pkg['name']}` | `{pkg['installed_version']}` | {len(pkg.get('vulns', []))} |")
+    else:
+        lines.extend(
+            [
+                "",
+                "## Quick Remediation Priority Roadmap",
+                "",
+                "1. **Immediate (Critical):** Remove self-assigned `role` from `UserRegisterRequest` and require `get_current_user` (+ role checks) on `/api/graph/seed-sample` and Neo4j-mutating routes.",
+                "2. **Short-Term (High):** Protect `/api/ai/*` and `/api/graph/*` behind Bearer JWT auth, escape ReportLab `Paragraph()` XML inputs, enforce regex allowlists on `chembl_id`/`accession`, and enforce strong JWT secret/revocation controls.",
+                "3. **Hardening (Medium/Low):** Upgrade `pip` (`24.3.1` -> latest patched release), sanitize CSV exports against formula injection, disable `DEBUG=True` default, add HTTP security headers middleware, restrict per-IP auth brute-force attempts, scope search history by `user_id`, and configure non-root Docker user.",
+            ]
+        )
+    return "\n".join(lines) + "\n"
+
+
+def _render_security_review_md(
+    profile: BackendProfile,
+    findings: list[SecurityFinding],
+    dep_vulns: list[DependencyVulnerability],
+    dast_checks: list[DastCheckResult],
+    counts: dict[str, int],
+    score: int,
+    timestamp_utc: str,
+) -> str:
+    exec_md = _render_executive_summary_md(profile, findings, dep_vulns, counts, score, timestamp_utc)
+    lines = [
+        "# Comprehensive Backend Security Assessment Report",
+        "",
+        exec_md.strip(),
+        "",
+        "---",
+        "",
+        "## Phase 1 — Backend Inventory Report",
+        "",
+        "| Attribute | Detected Implementation |",
+        "| :--- | :--- |",
+        f"| **Framework** | {profile.framework} |",
+        f"| **Language** | {profile.language} |",
+        f"| **API Architecture** | {profile.api_architecture} |",
+        f"| **Authentication Mechanism** | {profile.authentication_mechanism} |",
+        f"| **Authorization Model** | {profile.authorization_model} |",
+        f"| **Database Technologies** | {', '.join(profile.database_technologies)} |",
+        f"| **ORM / Driver Usage** | {', '.join(profile.orm_usage)} |",
+        f"| **API Documentation** | {profile.api_documentation} |",
+        f"| **Middleware** | {', '.join(profile.middleware)} |",
+        f"| **File Upload / Export** | {profile.file_upload_functionality} |",
+        f"| **Session Handling** | {profile.session_handling} |",
+        f"| **Third-Party Integrations** | {', '.join(profile.third_party_integrations)} |",
+        "",
+        "---",
+        "",
+        "## Phase 2 — API Inventory",
+        "",
+        "| Endpoint | HTTP Method | Authentication Required | Expected Roles | Controller / File Path |",
+        "| :--- | :--- | :--- | :--- | :--- |",
+    ]
+    for ep in profile.endpoints:
+        lines.append(
+            f"| `{ep.endpoint}` | `{ep.method}` | {ep.auth_required} | {ep.expected_roles} | `{ep.file_path}` |"
+        )
+
+    lines.extend(["", "---", "", "## Phase 3 & 4 — Detailed Security Findings (SAST & DAST)", ""])
+    for f in findings:
+        lines.extend(
+            [
+                f"### {f.finding_id}: {f.vuln_type}",
+                "",
+                f"- **Severity:** {f.severity}",
+                f"- **Vulnerability Type:** {f.vuln_type} ({f.cwe} / {f.owasp})",
+                f"- **Detection Source:** {f.source}",
+                f"- **File Path:** `{f.file_path}`",
+                f"- **Endpoint:** `{f.endpoint}`",
+                f"- **Description:** {f.description}",
+                f"- **Exploitation Scenario:** {f.exploitation_scenario}",
+                f"- **Impact:** {f.impact}",
+                f"- **Recommended Fix:** {f.recommended_fix}",
+                "",
+            ]
+        )
+
+    lines.extend(
+        [
+            "---",
+            "",
+            "## Phase 4 — Live Non-Destructive DAST Verification Log",
+            "",
+            "| Check ID | Category | Method | Endpoint | HTTP Status | Outcome | Detail |",
+            "| :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+        ]
+    )
+    for chk in dast_checks:
+        lines.append(
+            f"| `{chk.check_id}` | {chk.category} | `{chk.method}` | `{chk.endpoint}` | `{chk.status_code}` | **{chk.outcome}** | {chk.detail} |"
+        )
 
     return "\n".join(lines) + "\n"
 
 
-def _style_worksheet(ws, headers: list[str], rows: list[list[Any]], sev_col_idx: int | None = None) -> None:
-    header_fill = PatternFill(start_color="0F172A", end_color="0F172A", fill_type="solid")
-    header_font = Font(color="FFFFFF", bold=True, size=11)
-    alt_fill = PatternFill(start_color="F8FAFC", end_color="F8FAFC", fill_type="solid")
-
-    ws.append(headers)
-    for col_idx in range(1, len(headers) + 1):
-        cell = ws.cell(row=1, column=col_idx)
-        cell.fill = header_fill
-        cell.font = header_font
-        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-    ws.row_dimensions[1].height = 26
-
-    for r_idx, row_data in enumerate(rows, start=2):
-        ws.append(row_data)
-        for c_idx in range(1, len(headers) + 1):
-            cell = ws.cell(row=r_idx, column=c_idx)
-            cell.alignment = Alignment(vertical="top", wrap_text=True)
-            if r_idx % 2 == 1:
-                cell.fill = alt_fill
-        if sev_col_idx is not None:
-            sev_cell = ws.cell(row=r_idx, column=sev_col_idx)
-            sev_val = str(sev_cell.value)
-            if sev_val in SEVERITY_COLORS:
-                bg, fg = SEVERITY_COLORS[sev_val]
-                sev_cell.fill = PatternFill(start_color=bg, end_color=bg, fill_type="solid")
-                sev_cell.font = Font(color=fg, bold=True)
-                sev_cell.alignment = Alignment(horizontal="center", vertical="top")
-
-    for c_idx in range(1, len(headers) + 1):
-        max_len = max(
-            [len(str(ws.cell(row=r, column=c_idx).value or "")) for r in range(1, len(rows) + 2)],
-            default=12,
+def _render_dependency_report_md(
+    profile: BackendProfile,
+    dep_vulns: list[DependencyVulnerability],
+    dep_meta: dict[str, Any],
+    timestamp_utc: str,
+) -> str:
+    actual_cves = [d for d in dep_vulns if not d.cve_ids.startswith("None")]
+    lines = [
+        "# Dependency & Supply-Chain Security Report",
+        "",
+        f"- **Target Backend:** `{profile.backend_dir}` ({profile.framework})",
+        f"- **Scanned At (UTC):** `{timestamp_utc}`",
+        f"- **Packages Scanned:** `{dep_meta.get('total_packages_scanned', len(dep_vulns))}`",
+        f"- **Packages with Known CVEs (OSV / Trivy):** `{len(actual_cves)}`",
+        f"- **Unpinned `>=` / Floating Specifiers:** `{dep_meta.get('unpinned_specifiers', 0)}`",
+        f"- **OSV Vulnerability Database Query:** `{'Online' if dep_meta.get('osv_online') else 'Offline fallback'}`",
+        "",
+        "## Vulnerable Packages & CVEs",
+        "",
+    ]
+    if actual_cves:
+        lines.extend(
+            [
+                "| Package | Installed | Declared Spec | Ecosystem | Severity | Advisory IDs | Fixed Version | Summary |",
+                "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+            ]
         )
-        ws.column_dimensions[get_column_letter(c_idx)].width = min(max(max_len + 4, 14), 52)
+        for d in actual_cves:
+            lines.append(
+                f"| `{d.package}` | `{d.installed_version}` | `{d.declared_spec}` | {d.ecosystem} | **{d.severity}** | `{d.cve_ids}` | `{d.fixed_version}` | {d.summary} |"
+            )
+    else:
+        lines.append("No known CVEs matched against active installed application packages.")
 
-    ws.freeze_panes = "A2"
-    ws.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{max(1, len(rows) + 1)}"
-
-
-def _build_workbook(
-    out_path: Path,
-    inventory: dict[str, Any],
-    endpoints: list[dict[str, Any]],
-    findings: list[dict[str, Any]],
-    dep_data: dict[str, Any],
-    counts: Counter[str],
-    score: int,
-) -> None:
-    """Create a 4-sheet Excel workbook containing all required security review tabs."""
-    wb = Workbook()
-
-    # Sheet 1: Security Findings
-    ws1 = wb.active
-    ws1.title = "Security Findings"
-    sast_headers = [
-        "ID", "Severity", "Category", "Vulnerability Type", "File Path", "Line",
-        "Endpoint", "CWE", "OWASP", "Detection Tool", "Description",
-        "Exploitation Scenario", "Impact", "Recommended Fix",
-    ]
-    sast_rows = [
+    lines.extend(
         [
-            f["id"], f["severity"], f["category"], f["vulnerability_type"],
-            f["file_path"], f.get("line_number", 1), f.get("endpoint", "N/A"),
-            f.get("cwe", ""), f.get("owasp", ""), f.get("source_tool", ""),
-            f["description"], f["exploitation_scenario"], f["impact"], f["recommended_fix"],
+            "",
+            "## Direct Dependencies & Supply-Chain Lockfile Review",
+            "",
+            "| Package | Installed Version | Declared Spec | Severity | Supply-Chain Risk | Recommended Action |",
+            "| :--- | :--- | :--- | :--- | :--- | :--- |",
         ]
-        for f in findings
+    )
+    for d in dep_vulns:
+        lines.append(
+            f"| `{d.package}` | `{d.installed_version}` | `{d.declared_spec}` | {d.severity} | {d.supply_chain_risk} | {d.fixed_version} |"
+        )
+
+    return "\n".join(lines) + "\n"
+
+
+def _build_excel_sheets(
+    profile: BackendProfile,
+    findings: list[SecurityFinding],
+    dep_vulns: list[DependencyVulnerability],
+    dast_checks: list[DastCheckResult],
+    counts: dict[str, int],
+    score: int,
+    timestamp_utc: str,
+) -> list[tuple[str, list[list[object]], list[int]]]:
+    """Build exact 4 sheets required in both endpoint-inventory.xlsx and findings.xlsx."""
+    # Sheet 1: Security Findings
+    findings_rows: list[list[object]] = [
+        [
+            "Finding ID",
+            "Severity",
+            "Vulnerability Type",
+            "CWE",
+            "OWASP Category",
+            "Source",
+            "File Path",
+            "Endpoint",
+            "Description",
+            "Exploitation Scenario",
+            "Impact",
+            "Recommended Fix",
+        ]
     ]
-    _style_worksheet(ws1, sast_headers, sast_rows, sev_col_idx=2)
+    for f in findings:
+        findings_rows.append(
+            [
+                f.finding_id,
+                f.severity,
+                f.vuln_type,
+                f.cwe,
+                f.owasp,
+                f.source,
+                f.file_path,
+                f.endpoint,
+                f.description,
+                f.exploitation_scenario,
+                f.impact,
+                f.recommended_fix,
+            ]
+        )
 
     # Sheet 2: Endpoint Inventory
-    ws2 = wb.create_sheet("Endpoint Inventory")
-    ep_headers = [
-        "Endpoint", "HTTP Method", "Authentication Required", "Expected Roles",
-        "Controller/File Path", "Exposure", "Discovery Source",
-    ]
-    ep_rows = [
+    endpoint_rows: list[list[object]] = [
         [
-            ep["endpoint"], ep["http_method"], ep["authentication_required"],
-            ep["expected_roles"], ep["controller_file_path"], ep["exposure"], ep["source"],
+            "Endpoint",
+            "HTTP Method",
+            "Authentication Required",
+            "Expected Roles",
+            "Controller/File Path",
+            "Summary",
         ]
-        for ep in endpoints
     ]
-    _style_worksheet(ws2, ep_headers, ep_rows)
-
-    # Sheet 3: Dependency Vulnerabilities
-    ws3 = wb.create_sheet("Dependency Vulnerabilities")
-    dep_headers = [
-        "Package / Image", "Ecosystem", "Manifest", "Declared Version",
-        "Installed Version", "Latest / Target", "CVE / Advisory ID",
-        "Severity", "Status", "Advisory Details", "Remediation",
-    ]
-    dep_rows = [
-        [
-            d["package"], d["ecosystem"], d["manifest"], d["declared_version"],
-            d["installed_version"], d["latest_version"], d["cve_id"],
-            d["severity"], d["status"], d["advisory"], d["remediation"],
-        ]
-        for d in dep_data.get("dependencies", [])
-    ]
-    _style_worksheet(ws3, dep_headers, dep_rows, sev_col_idx=8)
-
-    # Sheet 4: Risk Summary
-    ws4 = wb.create_sheet("Risk Summary")
-    risk_headers = ["Metric / Category", "Value", "Assessment Notes"]
-    risk_rows = [
-        ["Repository", inventory.get("repository", ""), "Target Application Root"],
-        ["Detected Backend Framework", f"{inventory.get('primary_framework')} ({inventory.get('primary_language')})", inventory.get("api_architecture", "")],
-        ["Overall Security Score", f"{score}/100", "Deduction scale: Critical -20, High -5, Medium -2, Low -0.5"],
-        ["Total Findings", len(findings), "Merged SAST, DAST, and Dependency findings"],
-        ["Critical Findings", counts["Critical"], "CI pipeline fails if Critical > 0"],
-        ["High Findings", counts["High"], "Prioritize remediation before production deployment"],
-        ["Medium Findings", counts["Medium"], "Hardening and defense-in-depth improvements"],
-        ["Low Findings", counts["Low"], "Hygiene, container user, and lockfile pinning"],
-        ["Total API Endpoints", len(endpoints), "Discovered across FastAPI routes & OpenAPI schema"],
-        ["Known Dependency CVEs", sum(1 for d in dep_data.get("dependencies", []) if d.get("status") == "VULNERABLE"), "Audited via pip-audit & npm audit"],
-        ["Databases Detected", ", ".join(inventory.get("databases", [])), ", ".join(inventory.get("orms_and_drivers", []))],
-        ["Authorization Model", inventory.get("authorization_model", ""), "Role field stored without RBAC route enforcement"],
-    ]
-    _style_worksheet(ws4, risk_headers, risk_rows)
-
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    wb.save(out_path)
-
-
-def generate_all_reports(
-    repo_root: Path,
-    results_dir: Path,
-    data_dir: Path,
-    fail_on_critical: bool = False,
-) -> dict[str, Any]:
-    """Generate Markdown and Excel security deliverables plus optional GitHub Actions Step Summary."""
-    inventory = read_json(data_dir / "backend-inventory.json", default={})
-    endpoints = read_json(data_dir / "endpoint-inventory.json", default=[])
-    sast = read_json(data_dir / "sast-findings.json", default={"tools": [], "findings": []})
-    dast = read_json(data_dir / "dast-findings.json", default={"reachable": False, "checks": [], "findings": []})
-    dep_data = read_json(data_dir / "dependency-findings.json", default={"dependencies": [], "findings": [], "tools": [], "manifests": []})
-
-    findings = _deduplicate_findings(
-        sast.get("findings", []),
-        dast.get("findings", []),
-        dep_data.get("findings", []),
-    )
-    counts: Counter[str] = Counter(f["severity"] for f in findings)
-    score = calculate_security_score(findings, dep_data.get("dependencies", []))
-    timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
-
-    results_dir.mkdir(parents=True, exist_ok=True)
-    (results_dir / "security-review.md").write_text(
-        _render_security_review_md(inventory, endpoints, findings, dast, counts, score, timestamp),
-        encoding="utf-8",
-    )
-    exec_md = _render_executive_summary_md(inventory, findings, counts, score, timestamp)
-    (results_dir / "executive-summary.md").write_text(exec_md, encoding="utf-8")
-    (results_dir / "dependency-report.md").write_text(
-        _render_dependency_report_md(dep_data, timestamp),
-        encoding="utf-8",
-    )
-
-    for xls_name in ("findings.xlsx", "endpoint-inventory.xlsx"):
-        _build_workbook(
-            results_dir / xls_name,
-            inventory,
-            endpoints,
-            findings,
-            dep_data,
-            counts,
-            score,
+    for ep in profile.endpoints:
+        endpoint_rows.append(
+            [
+                ep.endpoint,
+                ep.method,
+                ep.auth_required,
+                ep.expected_roles,
+                ep.file_path,
+                ep.summary,
+            ]
         )
 
-    step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
-    if step_summary:
-        with open(step_summary, "a", encoding="utf-8") as fh:
-            fh.write(exec_md + "\n")
+    # Sheet 3: Dependency Vulnerabilities
+    dep_rows: list[list[object]] = [
+        [
+            "Package",
+            "Installed Version",
+            "Declared Spec",
+            "Ecosystem",
+            "Severity",
+            "Advisory / CVE IDs",
+            "Fixed Version",
+            "Outdated Status",
+            "Supply-Chain Risk",
+            "Source File",
+            "Summary",
+        ]
+    ]
+    for d in dep_vulns:
+        dep_rows.append(
+            [
+                d.package,
+                d.installed_version,
+                d.declared_spec,
+                d.ecosystem,
+                d.severity,
+                d.cve_ids,
+                d.fixed_version,
+                d.outdated_status,
+                d.supply_chain_risk,
+                d.source_file,
+                d.summary,
+            ]
+        )
 
-    if fail_on_critical and counts["Critical"] > 0:
-        print(f"[FAIL] Detected {counts['Critical']} Critical vulnerability(ies)!", file=sys.stderr)
-        raise SystemExit(1)
+    # Sheet 4: Risk Summary
+    dast_pass = sum(1 for c in dast_checks if c.outcome == "PASS")
+    dast_finding = sum(1 for c in dast_checks if c.outcome == "FINDING")
+    risk_rows: list[list[object]] = [
+        ["Metric / Risk Dimension", "Value", "Severity / Status", "Notes"],
+        ["Target Application", profile.backend_dir, "INFO", profile.framework],
+        ["Language / Runtime", profile.language, "INFO", profile.api_architecture],
+        ["Assessed At (UTC)", timestamp_utc, "INFO", "Automated SAST + SCA + DAST"],
+        ["Overall Security Score", f"{score}/100", "CRITICAL" if counts["Critical"] > 0 else "PASS", "100 minus severity weights"],
+        ["Total Findings (SAST + DAST + CVE)", sum(counts.values()), "CRITICAL" if counts["Critical"] > 0 else ("PASS" if sum(counts.values()) == 0 else "MEDIUM"), "Combined risk count"],
+        ["Critical Findings", counts["Critical"], "Critical" if counts["Critical"] > 0 else "PASS", "Immediate remediation required"],
+        ["High Findings", counts["High"], "High" if counts["High"] > 0 else "PASS", "Prioritize before production"],
+        ["Medium Findings", counts["Medium"], "Medium" if counts["Medium"] > 0 else "PASS", "Harden security posture"],
+        ["Low Findings", counts["Low"], "Low" if counts["Low"] > 0 else "PASS", "Defense-in-depth improvements"],
+        ["Total Endpoints Discovered", len(profile.endpoints), "INFO", "REST + OpenAPI docs routes"],
+        ["Total Dependencies Audited", len(dep_vulns), "INFO", "PyPI / OSV + lockfile audit"],
+        ["DAST Checks Passed", dast_pass, "PASS", f"{len(dast_checks)} total live detection checks"],
+        ["DAST Confirmed Gaps", dast_finding, "High" if dast_finding > 0 else "PASS", "Non-destructive detection-only"],
+    ]
+
+    return [
+        ("Security Findings", findings_rows, [14, 12, 34, 12, 22, 20, 32, 28, 46, 44, 38, 46]),
+        ("Endpoint Inventory", endpoint_rows, [32, 14, 24, 32, 34, 42]),
+        ("Dependency Vulnerabilities", dep_rows, [22, 16, 18, 12, 12, 32, 24, 24, 36, 26, 46]),
+        ("Risk Summary", risk_rows, [34, 28, 16, 44]),
+    ]
+
+
+def write_all_reports(
+    out_dir: str | Path,
+    profile: BackendProfile,
+    findings: list[SecurityFinding],
+    dep_vulns: list[DependencyVulnerability],
+    dep_meta: dict[str, Any],
+    dast_checks: list[DastCheckResult],
+) -> dict[str, Any]:
+    """Write all Markdown and Excel deliverables to Vulnerability Test Results/."""
+    out_path = Path(out_dir).resolve()
+    out_path.mkdir(parents=True, exist_ok=True)
+    ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    counts, score = compute_security_score(findings, dep_vulns)
+
+    exec_md = _render_executive_summary_md(profile, findings, dep_vulns, counts, score, ts)
+    review_md = _render_security_review_md(profile, findings, dep_vulns, dast_checks, counts, score, ts)
+    dep_md = _render_dependency_report_md(profile, dep_vulns, dep_meta, ts)
+
+    (out_path / "security-review.md").write_text(review_md, encoding="utf-8")
+    (out_path / "executive-summary.md").write_text(exec_md, encoding="utf-8")
+    (out_path / "dependency-report.md").write_text(dep_md, encoding="utf-8")
+
+    sheets = _build_excel_sheets(profile, findings, dep_vulns, dast_checks, counts, score, ts)
+    write_workbook(out_path / "endpoint-inventory.xlsx", sheets)
+    write_workbook(out_path / "findings.xlsx", sheets)
 
     return {
-        "total": len(findings),
-        "counts": dict(counts),
-        "score": score,
-        "output_dir": str(results_dir),
+        "out_dir": str(out_path),
+        "timestamp_utc": ts,
+        "counts": counts,
+        "total_findings": sum(counts.values()),
+        "security_score": score,
+        "endpoints_count": len(profile.endpoints),
+        "dependencies_audited": dep_meta.get("total_packages_scanned", len(dep_vulns)),
+        "dast_checks_count": len(dast_checks),
+        "executive_summary_md": exec_md,
     }
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Generate Phase 6-8 Markdown & Excel security reports.")
-    parser.add_argument("--repo", default=".", help="Path to repository root")
-    parser.add_argument("--data-dir", default="security-automation/out", help="Directory with Phase 1-5 JSON outputs")
-    parser.add_argument("--out-dir", default="Vulnerability Test Results", help="Target deliverable report directory")
-    parser.add_argument("--fail-on-critical", action="store_true", help="Exit 1 only if Critical findings > 0")
-    args = parser.parse_args()
-
-    repo = Path(args.repo).resolve()
-    summary = generate_all_reports(
-        repo,
-        repo / args.out_dir if not Path(args.out_dir).is_absolute() else Path(args.out_dir),
-        repo / args.data_dir if not Path(args.data_dir).is_absolute() else Path(args.data_dir),
-        fail_on_critical=args.fail_on_critical,
-    )
-    print(
-        f"[Phase 6-8] Reports written to {summary['output_dir']} | "
-        f"Score: {summary['score']}/100 | Findings: {summary['total']} {summary['counts']}"
-    )
-
-
-if __name__ == "__main__":
-    main()

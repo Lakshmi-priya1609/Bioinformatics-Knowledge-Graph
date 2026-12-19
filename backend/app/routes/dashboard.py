@@ -95,8 +95,8 @@ async def get_dashboard_stats(
         sample_nodes=sample_nodes,
         live_nodes=live_nodes,
         neo4j_connected=neo4j_connected,
-        recent_searches=[_to_history(r) for r in store.get_recent_searches(8)],
-        recent_graphs=[_to_history(r) for r in store.get_recent_graphs(6)],
+        recent_searches=[_to_history(r) for r in store.get_recent_searches(_current_user.id, 8)],
+        recent_graphs=[_to_history(r) for r in store.get_recent_graphs(_current_user.id, 6)],
         top_genes=[
             FrequencyItem(label=t.label, entity_id=t.entity_id, count=t.count)
             for t in store.get_top_entities("Gene", 5)

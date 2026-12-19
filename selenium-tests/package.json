@@ -1,7 +1,7 @@
 {
   "name": "biograph-ai-selenium-tests",
   "version": "1.0.0",
-  "description": "End-to-End Selenium WebDriver test suite (300+ test cases) with Excel summary & detailed report for BioGraph AI",
+  "description": "End-to-End Selenium WebDriver test suite (324 test cases) with Excel summary & detailed report for BioGraph AI",
   "main": "tests/login-tests.js",
   "scripts": {
     "test": "node tests/login-tests.js"

@@ -1,4 +1,5 @@
 from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Protocol
@@ -76,8 +77,8 @@ class AppDataStore(Protocol):
         entity_label: str,
         action_type: str,
     ) -> None: ...
-    def get_recent_searches(self, limit: int = 8) -> list[SearchHistoryRecord]: ...
-    def get_recent_graphs(self, limit: int = 6) -> list[SearchHistoryRecord]: ...
+    def get_recent_searches(self, user_id: int, limit: int = 8) -> list[SearchHistoryRecord]: ...
+    def get_recent_graphs(self, user_id: int, limit: int = 6) -> list[SearchHistoryRecord]: ...
     def get_top_entities(self, entity_type: str, limit: int = 5) -> list[TopEntityRecord]: ...
     def create_report(
         self,
@@ -143,16 +144,22 @@ class PostgresAppStore:
         self.session.add(entry)
         self.session.commit()
 
-    def get_recent_searches(self, limit: int = 8) -> list[SearchHistoryRecord]:
+    def get_recent_searches(self, user_id: int, limit: int = 8) -> list[SearchHistoryRecord]:
         rows = self.session.scalars(
-            select(SearchHistory).order_by(desc(SearchHistory.created_at)).limit(limit)
+            select(SearchHistory)
+            .where(SearchHistory.user_id == user_id)
+            .order_by(desc(SearchHistory.created_at))
+            .limit(limit)
         ).all()
         return [self._to_history(r) for r in rows]
 
-    def get_recent_graphs(self, limit: int = 6) -> list[SearchHistoryRecord]:
+    def get_recent_graphs(self, user_id: int, limit: int = 6) -> list[SearchHistoryRecord]:
         rows = self.session.scalars(
             select(SearchHistory)
-            .where(SearchHistory.action_type.in_(["detail", "graph"]))
+            .where(
+                SearchHistory.user_id == user_id,
+                SearchHistory.action_type.in_(["detail", "graph"]),
+            )
             .order_by(desc(SearchHistory.created_at))
             .limit(limit)
         ).all()
@@ -321,14 +328,19 @@ class MongoAppStore:
             }
         )
 
-    def get_recent_searches(self, limit: int = 8) -> list[SearchHistoryRecord]:
-        docs = self.db["search_history"].find().sort("created_at", DESCENDING).limit(limit)
-        return [self._to_history(d) for d in docs]
-
-    def get_recent_graphs(self, limit: int = 6) -> list[SearchHistoryRecord]:
+    def get_recent_searches(self, user_id: int, limit: int = 8) -> list[SearchHistoryRecord]:
         docs = (
             self.db["search_history"]
-            .find({"action_type": {"$in": ["detail", "graph"]}})
+            .find({"user_id": user_id})
+            .sort("created_at", DESCENDING)
+            .limit(limit)
+        )
+        return [self._to_history(d) for d in docs]
+
+    def get_recent_graphs(self, user_id: int, limit: int = 6) -> list[SearchHistoryRecord]:
+        docs = (
+            self.db["search_history"]
+            .find({"user_id": user_id, "action_type": {"$in": ["detail", "graph"]}})
             .sort("created_at", DESCENDING)
             .limit(limit)
         )
@@ -449,14 +461,12 @@ class MongoAppStore:
         )
 
 
-def get_app_store(
+@contextmanager
+def open_app_store(
     request: Request,
-    settings: Settings = Depends(get_settings),
+    settings: Settings,
 ) -> Generator[AppDataStore, None, None]:
-    """
-    Yield the active AppDataStore (PostgreSQL when DATABASE_URL is configured or
-    overridden in tests; otherwise MongoDB Atlas when MONGODB_URI is configured).
-    """
+    """Open and immediately close the active AppDataStore on exit."""
     override = request.app.dependency_overrides.get(get_db_session)
     if override is not None:
         gen = override()
@@ -489,3 +499,15 @@ def get_app_store(
             "or MONGODB_URI (MongoDB Atlas) in backend/.env."
         ),
     )
+
+
+def get_app_store(
+    request: Request,
+    settings: Settings = Depends(get_settings),
+) -> Generator[AppDataStore, None, None]:
+    """
+    Yield the active AppDataStore (PostgreSQL when DATABASE_URL is configured or
+    overridden in tests; otherwise MongoDB Atlas when MONGODB_URI is configured).
+    """
+    with open_app_store(request, settings) as store:
+        yield store

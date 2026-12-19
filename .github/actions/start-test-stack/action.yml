@@ -1,0 +1,156 @@
+name: Start Full-Stack Test Environment
+description: Wait for Neo4j, build frontend dist, launch FastAPI backend and SPA server, and seed sample graph data.
+
+inputs:
+  rate_limit_per_minute:
+    description: Per-IP global API requests per minute threshold for CI tests
+    required: false
+    default: "100000"
+  auth_rate_limit_per_minute:
+    description: Per-IP auth endpoint requests per minute threshold for CI tests
+    required: false
+    default: "10000"
+  jwt_secret_key:
+    description: Ephemeral CI JWT signing secret (at least 32 characters)
+    required: false
+    default: "ci-biograph-jwt-secret-key-minimum-32-chars-2026"
+  seed_graph:
+    description: Seed Neo4j with starter CSV graph data after backend startup
+    required: false
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - name: Build Frontend Production Bundle
+      shell: bash
+      run: |
+        cd frontend
+        if [ -f package-lock.json ]; then npm ci; else npm install; fi
+        VITE_API_BASE_URL="http://127.0.0.1:8000/api" npm run build
+
+    - name: Wait for Neo4j, Start Backend & Seed Sample Graph
+      shell: bash
+      env:
+        DATABASE_URL: "sqlite:////tmp/biograph_ci.db"
+        NEO4J_URI: "bolt://127.0.0.1:7687"
+        NEO4J_USER: "neo4j"
+        NEO4J_PASSWORD: "BioGraphCI!2026"
+        JWT_SECRET_KEY: ${{ inputs.jwt_secret_key }}
+        ENVIRONMENT: "ci"
+        CORS_ORIGINS: "http://localhost:5173,http://127.0.0.1:5173"
+        RATE_LIMIT_PER_MINUTE: ${{ inputs.rate_limit_per_minute }}
+        AUTH_RATE_LIMIT_PER_MINUTE: ${{ inputs.auth_rate_limit_per_minute }}
+        SEED_GRAPH: ${{ inputs.seed_graph }}
+      run: |
+        python - <<'EOF'
+        import socket, sys, time
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            try:
+                with socket.create_connection(("127.0.0.1", 7687), timeout=2):
+                    print("Neo4j bolt port 7687 is reachable.")
+                    sys.exit(0)
+            except OSError:
+                time.sleep(2)
+        print("Timed out waiting for Neo4j on 127.0.0.1:7687", file=sys.stderr)
+        sys.exit(1)
+        EOF
+
+        cd backend
+        nohup python -m uvicorn app.main:app \
+          --host 127.0.0.1 \
+          --port 8000 \
+          --backlog 2048 \
+          --timeout-keep-alive 75 \
+          --no-access-log \
+          >/tmp/backend_ci.log 2>&1 &
+        BACKEND_PID=$!
+        cd ..
+
+        for i in $(seq 1 45); do
+          if curl -fsS http://127.0.0.1:8000/api/health >/tmp/health_ci.json 2>/dev/null; then
+            cat /tmp/health_ci.json
+            echo ""
+            break
+          fi
+          if ! kill -0 "$BACKEND_PID" 2>/dev/null; then
+            echo "FastAPI backend exited unexpectedly:" >&2
+            cat /tmp/backend_ci.log >&2 || true
+            exit 1
+          fi
+          sleep 1
+        done
+
+        curl -fsS http://127.0.0.1:8000/api/health >/dev/null
+
+        if [ "$SEED_GRAPH" = "true" ]; then
+          python - <<'EOF'
+        import json, urllib.request
+        base = "http://127.0.0.1:8000/api"
+        reg_req = urllib.request.Request(
+            f"{base}/auth/register",
+            data=json.dumps({
+                "full_name": "CI Seed Researcher",
+                "email": "ci.seed@biograph.edu",
+                "password": "CiSeedPass!2026",
+                "institution": "BioGraph CI",
+            }).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(reg_req, timeout=15) as r:
+            token = json.loads(r.read().decode())["access_token"]
+        seed_req = urllib.request.Request(
+            f"{base}/graph/seed-sample",
+            data=b"{}",
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(seed_req, timeout=30) as r:
+            print("Seeded sample Neo4j graph:", r.read().decode())
+        EOF
+        fi
+
+    - name: Start Frontend SPA Static Server on Port 5173
+      shell: bash
+      run: |
+        cat <<'EOF' > /tmp/serve_spa_ci.py
+        from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+        import mimetypes
+        from pathlib import Path
+
+        dist = Path("frontend/dist").resolve()
+        mimetypes.add_type("application/javascript", ".js")
+        mimetypes.add_type("text/css", ".css")
+
+        class SpaHandler(SimpleHTTPRequestHandler):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, directory=str(dist), **kwargs)
+
+            def log_message(self, format, *args):
+                pass
+
+            def do_GET(self):
+                rel = self.path.split("?", 1)[0].lstrip("/")
+                target = (dist / rel).resolve()
+                if rel and target.is_relative_to(dist) and target.is_file():
+                    return super().do_GET()
+                self.path = "/index.html"
+                return super().do_GET()
+
+        ThreadingHTTPServer.allow_reuse_address = True
+        ThreadingHTTPServer(("127.0.0.1", 5173), SpaHandler).serve_forever()
+        EOF
+        nohup python /tmp/serve_spa_ci.py >/tmp/frontend_ci.log 2>&1 &
+
+        for i in $(seq 1 20); do
+          if curl -fsS http://127.0.0.1:5173/ >/dev/null 2>&1; then
+            echo "Frontend SPA server is ready on http://127.0.0.1:5173"
+            exit 0
+          fi
+          sleep 1
+        done
+        echo "Frontend SPA server failed to start:" >&2
+        cat /tmp/frontend_ci.log >&2 || true
+        exit 1

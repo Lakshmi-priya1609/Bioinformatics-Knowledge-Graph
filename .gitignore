@@ -24,9 +24,14 @@ frontend/.env
 
 # Local databases
 *.db
+*.db-shm
+*.db-wal
 *.sqlite
 *.sqlite3
 *.sqlite*
+
+# Browser / test runner local caches
+selenium-tests/se-metadata.json
 
 # Appium downloads
 appium-tests/.appium/

@@ -49,8 +49,8 @@ class AIAskResponse(BaseModel):
 class AISummarizeRequest(BaseModel):
     """Graph summary payload: accepts displayed subgraph elements or an entity lookup."""
 
-    nodes: list[GraphNodeResponse] = []
-    edges: list[GraphEdgeResponse] = []
+    nodes: list[GraphNodeResponse] = Field(default_factory=list, max_length=500)
+    edges: list[GraphEdgeResponse] = Field(default_factory=list, max_length=1000)
     entity_type: EntityType | None = None
     entity_id: str | None = None
 

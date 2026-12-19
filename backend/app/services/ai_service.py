@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import re
@@ -207,21 +208,31 @@ class AIService:
         matched_nodes_map: dict[str, GraphNodeResponse] = {}
         edges_map: dict[str, GraphEdgeResponse] = {}
 
-        # Step 1: Query Neo4j for nodes matching extracted phrases/symbols
-        for term in extracted_terms:
-            hits = await self.graph_service.search_nodes(query=term, limit=5)
-            for hit in hits:
-                matched_nodes_map[hit.id] = hit
-
-        # Step 2: Expand 1-hop neighborhoods around matched entities
-        for node in list(matched_nodes_map.values())[:6]:
-            subgraph = await self.graph_service.get_entity_subgraph(
-                entity_type=node.entity_type, entity_id=node.id, limit=limit
+        # Step 1: Query Neo4j concurrently for nodes matching extracted phrases/symbols
+        if extracted_terms:
+            hit_lists = await asyncio.gather(
+                *(self.graph_service.search_nodes(query=term, limit=5) for term in extracted_terms)
             )
-            for n in subgraph.nodes:
-                matched_nodes_map[n.id] = n
-            for e in subgraph.edges:
-                edges_map[e.id] = e
+            for hits in hit_lists:
+                for hit in hits:
+                    matched_nodes_map[hit.id] = hit
+
+        # Step 2: Expand 1-hop neighborhoods around matched entities concurrently
+        seed_nodes = list(matched_nodes_map.values())[:6]
+        if seed_nodes:
+            subgraphs = await asyncio.gather(
+                *(
+                    self.graph_service.get_entity_subgraph(
+                        entity_type=node.entity_type, entity_id=node.id, limit=limit
+                    )
+                    for node in seed_nodes
+                )
+            )
+            for subgraph in subgraphs:
+                for n in subgraph.nodes:
+                    matched_nodes_map[n.id] = n
+                for e in subgraph.edges:
+                    edges_map[e.id] = e
 
         # Step 3: If no specific node matched (e.g., general overview question), inspect overview
         if not matched_nodes_map and intent == "graph_summary":
@@ -233,7 +244,8 @@ class AIService:
 
         matched_nodes = list(matched_nodes_map.values())
         node_labels = {n.id: n.label for n in matched_nodes}
-        ranked_edges = rank_edges_with_tfidf(
+        ranked_edges = await asyncio.to_thread(
+            rank_edges_with_tfidf,
             question=question,
             edges=list(edges_map.values()),
             node_labels=node_labels,

@@ -12,7 +12,7 @@ class Settings(BaseSettings):
     app_name: str = "AI Knowledge Graph for Gene-Disease-Drug Networks"
     app_version: str = "0.3.0"
     environment: str = "development"
-    debug: bool = True
+    debug: bool = False
     host: str = "127.0.0.1"
     port: int = 8000
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
@@ -43,6 +43,7 @@ class Settings(BaseSettings):
 
     # Security / rate limiting
     rate_limit_per_minute: int = 120
+    auth_rate_limit_per_minute: int = 30
 
     model_config = SettingsConfigDict(
         env_file=str(BASE_DIR / ".env"),

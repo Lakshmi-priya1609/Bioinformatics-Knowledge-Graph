@@ -33,9 +33,23 @@ class PostgresDatabase:
             return False
 
         try:
-            engine_kwargs: dict = {"pool_pre_ping": True, "future": True}
-            if self.settings.database_url.startswith("sqlite"):
-                engine_kwargs["connect_args"] = {"check_same_thread": False}
+            is_sqlite = self.settings.database_url.startswith("sqlite")
+            if is_sqlite:
+                engine_kwargs: dict = {
+                    "future": True,
+                    "pool_size": 30,
+                    "max_overflow": 70,
+                    "pool_timeout": 15,
+                    "connect_args": {"check_same_thread": False, "timeout": 15},
+                }
+            else:
+                engine_kwargs = {
+                    "pool_pre_ping": True,
+                    "pool_size": 30,
+                    "max_overflow": 70,
+                    "pool_timeout": 15,
+                    "future": True,
+                }
             self.engine = create_engine(
                 self.settings.database_url,
                 **engine_kwargs,
@@ -51,6 +65,10 @@ class PostgresDatabase:
 
             Base.metadata.create_all(bind=self.engine)
             with self.engine.connect() as conn:
+                if is_sqlite:
+                    conn.execute(text("PRAGMA journal_mode=WAL"))
+                    conn.execute(text("PRAGMA synchronous=NORMAL"))
+                    conn.execute(text("PRAGMA busy_timeout=5000"))
                 conn.execute(text("SELECT 1"))
             logger.info("Connected to PostgreSQL and verified schema.")
             return True
@@ -83,20 +101,18 @@ class PostgresDatabase:
     def check_health(self) -> dict[str, str]:
         """Return non-throwing PostgreSQL health status for /api/health."""
         if not self.settings.is_postgres_configured:
-            return {
-                "status": "not_configured",
-                "detail": "Set DATABASE_URL in backend/.env",
-            }
+            return {"status": "not_configured"}
         try:
             if self.engine is None:
                 if not self.connect():
-                    return {"status": "disconnected", "detail": "Unable to initialize engine"}
+                    return {"status": "disconnected"}
             assert self.engine is not None
             with self.engine.connect() as conn:
                 conn.execute(text("SELECT 1"))
             return {"status": "connected"}
         except Exception as exc:
-            return {"status": "disconnected", "detail": str(exc)}
+            logger.warning("PostgreSQL health check failed: %s", exc)
+            return {"status": "disconnected"}
 
 
 _postgres_db: PostgresDatabase | None = None
