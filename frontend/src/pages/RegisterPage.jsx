@@ -89,6 +89,9 @@ export default function RegisterPage() {
               placeholder="Create a strong password"
               className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/30"
             />
+            <p className="mt-1 text-[11px] text-slate-500">
+              Include at least 1 uppercase letter, 1 lowercase letter, and 1 number.
+            </p>
           </div>
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">

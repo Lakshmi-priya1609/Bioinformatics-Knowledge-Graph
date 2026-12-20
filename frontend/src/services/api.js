@@ -76,7 +76,9 @@ export function extractApiError(err, fallback = 'An unexpected request error occ
   const detail = err?.response?.data?.detail
   if (typeof detail === 'string') return detail
   if (Array.isArray(detail) && detail.length > 0) {
-    return detail.map((item) => item.msg || JSON.stringify(item)).join('; ')
+    return detail
+      .map((item) => String(item.msg || JSON.stringify(item)).replace(/^Value error,\s*/i, ''))
+      .join('; ')
   }
   return err?.message || fallback
 }

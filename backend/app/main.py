@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 import anyio
 from fastapi import FastAPI, Request, status
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -114,11 +115,12 @@ app.add_middleware(
 async def validation_exception_handler(
     request: Request, exc: RequestValidationError
 ) -> JSONResponse:
-    """Return clean validation error responses for malformed requests."""
-    logger.warning("Validation error on %s: %s", request.url.path, exc.errors())
+    """Return clean JSON validation error responses without non-serializable ctx objects."""
+    safe_errors = jsonable_encoder(exc.errors())
+    logger.warning("Validation error on %s: %s", request.url.path, safe_errors)
     return JSONResponse(
-        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-        content={"error": "Validation Error", "detail": exc.errors()},
+        status_code=getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422),
+        content={"error": "Validation Error", "detail": safe_errors},
     )
 
 

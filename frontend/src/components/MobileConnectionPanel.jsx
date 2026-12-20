@@ -81,19 +81,19 @@ export default function MobileConnectionPanel() {
             </button>
           </div>
 
-          <div className="flex gap-2">
+          <div className="flex flex-col sm:flex-row gap-2">
             <input
               type="url"
               value={urlInput}
               onChange={(e) => setUrlInput(e.target.value)}
               placeholder="http://192.168.1.10:8000/api"
-              className="flex-1 px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+              className="flex-1 min-w-0 px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/30"
             />
             <button
               type="button"
               disabled={testing}
               onClick={() => handleApplyAndTest(urlInput)}
-              className="px-3 py-1.5 rounded-lg bg-navy-900 hover:bg-navy-800 text-white font-medium flex items-center gap-1.5 disabled:opacity-60"
+              className="px-3 py-1.5 rounded-lg bg-navy-900 hover:bg-navy-800 text-white font-medium flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-60"
             >
               {testing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Server className="w-3.5 h-3.5" />}
               <span>Save &amp; Test</span>
